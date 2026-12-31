@@ -2,12 +2,13 @@
    No drawing in here and no match rules. If there is ever a real server, it takes over the host's half and the rest stays.
    Two lines to each guest: a dependable one (who is here, what happened) and a quick one (controls, the state of the match) where a lost packet is simply replaced by the next. */
 const Net = (() => {
-  const PROTO = 1, MOST = 4, LETTERS = 'ABCDEFGHJKLMNPRSTUVWXYZ', PREFIX = 'blockyard-room-', EVERY = 3, DELAY = .1, TICK = 1 / 60;
+  const PROTO = 2, MOST = 4, LETTERS = 'ABCDEFGHJKLMNPRSTUVWXYZ', PREFIX = 'blockyard-room-', EVERY = 3, DELAY = .1, TICK = 1 / 60;
   let role = null, peer = null, code = '', me = 'p1', people = [], cb = {}, match = 0, playing = false, hostName = '';
   const tell = (k, ...a) => cb[k]?.(...a);
   const num = (v, m) => Number.isFinite(v) ? Math.max(-m, Math.min(m, v)) : 0;
   const cleanName = n => String(n ?? '').replace(/[^\p{L}\p{N} _.\-!?]/gu, '').trim().slice(0, 12) || 'Friend';
   const cleanWear = w => { const o = {}; for (const s in Locker.SLOTS) if (w && typeof w[s] === 'string' && Locker.look(w[s])?.slot === s) o[s] = w[s]; return o; };
+  const cleanDeck = d => Array.isArray(d) && d.length < 20 && d.every(i => typeof i === 'string') && Sim.checkDeck(d).ok ? [...d] : [...Sim.DECK.start];
   const broker = () => window.YARD_BROKER || {};                 // PeerJS's free matchmaking service unless told otherwise. It only introduces the browsers; the match doesn't pass through it
   const words = e => ({ 'peer-unavailable': 'No room with that code. Check it with whoever is hosting.', network: 'Can’t reach the matchmaking service. Check your internet and try again.', 'server-error': 'The matchmaking service is having trouble. Try again in a minute.', 'socket-error': 'Can’t reach the matchmaking service. Check your internet and try again.', 'browser-incompatible': 'This browser can’t do online play. Try Chrome, Edge, Firefox or Safari.' }[e?.type] || 'Something went wrong with the connection. Try again.');
 
@@ -32,7 +33,7 @@ const Net = (() => {
   /* ---------- hosting ---------- */
   const guests = new Map();                                      // pid -> { L, token, name, wear, q, seen, ack, last, dry, owe, here }
   let since = 0, news = [], shot = 0, beat = null, metro = null;
-  const roster = () => { people = [{ pid: 'p1', name: hostName, wear: cb.wear(), here: true }, ...[...guests].map(([pid, g]) => ({ pid, name: g.name, wear: g.wear, here: g.here }))]; for (const [pid, g] of guests) if (g.here) g.L.say({ k: 'room', you: pid, people, playing, match }); tell('people'); };
+  const roster = () => { people = [{ pid: 'p1', name: hostName, wear: cb.wear(), here: true }, ...[...guests].map(([pid, g]) => ({ pid, name: g.name, wear: g.wear, here: g.here }))]; for (const q of people) q.team = cb.team(q.pid) || 1; for (const [pid, g] of guests) if (g.here) g.L.say({ k: 'room', you: pid, people, playing, match }); tell('people'); };
   const once = (n, pid) => { let q = n, i = 2; while ([hostName, ...[...guests].filter(([p]) => p !== pid).map(([, g]) => g.name)].some(x => x.toLowerCase() === q.toLowerCase())) q = n.slice(0, 10) + ' ' + i++; return q; };
   function host(name) {
     leave(); role = 'host'; me = 'p1'; hostName = cleanName(name); let tries = 0;
@@ -55,10 +56,10 @@ const Net = (() => {
         const token = String(m.token || '').slice(0, 40); let slot = token && [...guests].find(([, g]) => g.token === token)?.[0];     // back after a dropped connection: same place, same character
         if (!slot) { const used = i => guests.get(i)?.here; slot = ['p2', 'p3', 'p4'].slice(0, MOST - 1).find(i => !guests.has(i)) || ['p2', 'p3', 'p4'].find(i => !used(i)); }
         if (!slot) { L.say({ k: 'no', why: 'That room is full (4 players).' }); return setTimeout(() => conn.close(), 500); }
-        const old = guests.get(slot); pid = slot; guests.set(pid, { L, token, name: once(cleanName(m.name), pid), wear: cleanWear(m.wear), q: [], seen: 0, ack: 0, last: null, dry: 0, owe: 0, turns: 0, here: true, heard: Date.now() }); if (old?.L && old.L !== L) try { old.L.conn.close(); } catch (e) {}
-        roster(); if (playing) tell('joined', pid, guests.get(pid).name); return;
+        const old = guests.get(slot); pid = slot; guests.set(pid, { L, token, name: once(cleanName(m.name), pid), wear: cleanWear(m.wear), deck: cleanDeck(m.deck), q: [], seen: 0, ack: 0, last: null, dry: 0, owe: 0, turns: 0, here: true, heard: Date.now() }); if (old?.L && old.L !== L) try { old.L.conn.close(); } catch (e) {}
+        roster(); if (playing) { tell('joined', pid, guests.get(pid).name); roster(); } return;
       }
-      if (!g || g.L !== L) return; if (m.k === 'wear') { g.wear = cleanWear(m.wear); roster(); } if (m.k === 'pong' && Number.isFinite(m.t)) g.ping = Date.now() - m.t;
+      if (!g || g.L !== L) return; if (m.k === 'wear') { g.wear = cleanWear(m.wear); g.deck = cleanDeck(m.deck); roster(); } if (m.k === 'pong' && Number.isFinite(m.t)) g.ping = Date.now() - m.t;
     }, d => { const g = pid && guests.get(pid); if (!g || g.L !== L || typeof d !== 'string' || d.length > 20000) return; g.heard = Date.now(); let a; try { a = JSON.parse(d); } catch (e) { return; } if (!Array.isArray(a) || a[0] !== match) return; for (const x of a.slice(1, 40)) { const i = read(x); if (i && i.n > g.seen && i.n < 1e9) { g.seen = i.n; g.q.push(i); } } });
     conn.on('close', () => pid && gone(pid, L)); conn.on('error', () => pid && gone(pid, L));
   }
@@ -102,9 +103,9 @@ const Net = (() => {
         if (m.k === 'no') { wanted = null; leave(); return tell('status', 'failed', String(m.why).slice(0, 120)); }
         if (m.k === 'bye') { wanted = null; leave(); return tell('status', 'failed', 'The host closed the room.'); }
         if (m.k === 'ping') { line?.say({ k: 'pong', t: m.t }); return; }
-        if (m.k === 'room' && Array.isArray(m.people)) { const first = !inside; inside = true; tries = 0; wanted.was = true; wanted.why = null; clearTimeout(waitT); me = ['p2', 'p3', 'p4'].includes(m.you) ? m.you : 'p2'; people = m.people.slice(0, MOST).map(q => ({ pid: String(q.pid), name: cleanName(q.name), wear: cleanWear(q.wear), here: !!q.here })); if (playing && !m.playing) { world = base = null; snaps = []; queue = []; } playing = !!m.playing; if (first) tell('status', 'in'); tell('people'); return; }
+        if (m.k === 'room' && Array.isArray(m.people)) { const first = !inside; inside = true; tries = 0; wanted.was = true; wanted.why = null; clearTimeout(waitT); me = ['p2', 'p3', 'p4'].includes(m.you) ? m.you : 'p2'; people = m.people.slice(0, MOST).map(q => ({ pid: String(q.pid), name: cleanName(q.name), wear: cleanWear(q.wear), here: !!q.here, team: [1, 2, 3, 4].includes(q.team) ? q.team : 1 })); if (playing && !m.playing) { world = base = null; snaps = []; queue = []; } playing = !!m.playing; if (first) tell('status', 'in'); tell('people'); return; }
         if (m.k === 'news' && Array.isArray(m.e)) { if (m.n >= shownN) for (const [t, e] of m.e) if (e && typeof e.type === 'string') queue.push({ n: m.n, t, e }); }
-      }, takeIn); line.say({ k: 'hello', v: PROTO, name: wanted.name, wear: cb.wear(), token }); });
+      }, takeIn); line.say({ k: 'hello', v: PROTO, name: wanted.name, wear: cb.wear(), deck: cb.deck(), token }); });
       c.on('close', () => fail('The host closed the room, or the connection dropped.')); c.on('error', () => fail(words()));
     });
     clearInterval(beat); beat = setInterval(() => { if (inside && Date.now() - heardAt > 9000 && peer === p) { inside = false; fail('Lost the connection to the host.'); } }, 1500);
@@ -160,7 +161,8 @@ const Net = (() => {
   }
   addEventListener('pagehide', () => { if (role) leave(); });
   return { MOST, use: c => { cb = c; }, can: () => typeof Peer === 'function' && typeof RTCPeerConnection === 'function', host, join, leave, begin, lobby, after, input, frame, cleanName, read, photo,
-    rewear: () => { if (role === 'host') roster(); else line?.say({ k: 'wear', wear: cb.wear() }); },
+    deckOf: pid => guests.get(pid)?.deck, update: () => { if (role === 'host') roster(); },
+    rewear: () => { if (role === 'host') roster(); else line?.say({ k: 'wear', wear: cb.wear(), deck: cb.deck() }); },
     get role() { return role; }, get code() { return code; }, get me() { return me; }, get people() { return people; }, get playing() { return playing; }, get lag() { return sent.length && snaps.length ? (seq - (snaps.at(-1).a?.[me] || 0)) / 60 * 1000 : 0; }, get stale() { return role === 'guest' && playing && Date.now() - heardAt > 1500; } };
 })();
 if (typeof module !== 'undefined') module.exports = Net;

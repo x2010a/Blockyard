@@ -170,7 +170,7 @@ const Sim = (() => {
   const HQ_AT = { 2: { 1: 4, 2: 10 }, more: { 1: 5, 2: 11, 3: 2, 4: 8 } };        // where on the clock each headquarters stands. With three or four teams, always one hour anticlockwise of its own pad
   // No enemies: a shooting range. [x, z, how far it slides, armoured]. Near ones, far ones, movers, a cluster for explosives.
   const RANGE = [[-4, -5.6, 0], [4.4, -5.6, 0], [-9.5, 1.5, 2], [9.5, -2.5, 2], [0, -14.6, 5], [-13.8, -9.5, 0], [13.6, -7.6, 0], [4.6, -20, 0], [6.4, -21.2, 0], [7, -19.2, 0], [-3, -20.5, 0, 1], [19.5, 3.4, 0, 1], [-19.6, -4, 0], [-19.4, 5, 0], [20.4, -5.6, 0], [-14.6, -14, 2]];
-  function create(seed = 7, map = 'yard', mode = 'solo', game = 'kills', sides = 2, decks = null) {     // mode 'friends': players share a team, start together and come back after a knock-out
+  function create(seed = 7, map = 'yard', mode = 'solo', game = 'kills', sides = 2, decks = null, bots = null) {     // mode 'friends': players share a team, start together and come back after a knock-out
     if (map === 'bowl' && sides > 2) map = 'arena'; if (sides === 1) game = 'practice'; const m = MAPS[map], zero = () => ({ 1: 0, 2: 0, 3: 0, 4: 0 }), w = { v: 15, teams: [1, 2, 3, 4].slice(0, m.teams ? sides : 2), out: {}, map, mode, game, goldIn: 22, kills: zero(), aid: zero(), seed, lastId: 0, t: 0, players: {}, units: [], dead: [], blocks: [], shots: [], bombs: [], pickups: [], targets: [], score: zero(), minds: {}, over: null,
       pads: m.pads.filter(p => !m.teams || p.team <= sides).map(p => ({ ...p, cells: Array(8).fill(null), info: Array(8).fill(null), plan: null, touch: -99 })), smashed: 0, goal: game === 'gold' ? (sides > 2 ? GOLD.many : GOLD.goal) : sides === 1 ? 1e9 : m.goal, won: 0, drop: 0, hotIn: m.teams ? 5 : 0, events: [] };
     m.targets.forEach(([x, z, slide], i) => {
@@ -184,6 +184,7 @@ const Sim = (() => {
     for (let i = 0; i < m.drop.first; i++) rain(w, .6, m.teams && i % 9 === 4 ? 'boom' : 'plain');
     if (decks) { let q = (seed * 48271 + 11) % 2147483647; const roll = () => (q = q * 48271 % 2147483647) / 2147483647; for (let i = 0; i < 3; i++) roll(); for (const p of w.pads) p.deck = decks[p.team] ? ['mate', ...decks[p.team].filter(i => i !== 'mate')] : dealDeck(roll); }     // its own dice, so a loadout never changes anything else about a match
     if (m.teams) for (const t of w.teams) w.minds[t] = { greed: rnd(w), nerve: rnd(w), trick: rnd(w), next: 0, stance: 'skirmish', why: '' };   // every match, a different temper
+    if (bots) w.bots = bots;                                   // which teams the computer fields. A team that isn't listed stays empty until a player joins it
     w.events = [];
     return w;
   }
@@ -282,7 +283,10 @@ const Sim = (() => {
     if (!teams) addUnit(w, 'mate', u.x - 3, 5.6, team, pid);
     else {                                                     // one character each; more have to be built. Friends all start together, against as many opponents.
       const i = Object.keys(w.players).length - 1, h = homes(team)[i % 5]; Object.assign(u, { x: h.x, z: h.z, base: true });
-      if (w.mode === 'friends' || i === 0) for (const t of w.teams) if (t !== team) { const g = homes(t)[i % 5], m = addUnit(w, 'mate', g.x, g.z, t, null); m.base = true; m.yaw = m.aim = facing(t); }
+      if (team !== 1) u.yaw = u.aim = facing(team);
+      // the computer fields as many as the biggest team of players
+      const on = {}; for (const p in w.players) { const v = me(w, p); if (v) on[v.team] = (on[v.team] || 0) + 1; } const most = Math.max(...Object.values(on));
+      if (w.mode === 'friends' || i === 0) for (const t of w.bots || w.teams) if (t !== team && !(w.bots && crowd(w, t).filter(v => v.base).length >= most)) { const g = homes(t)[i % 5], m = addUnit(w, 'mate', g.x, g.z, t, null); m.base = true; m.yaw = m.aim = facing(t); }
     }
     return u;
   }

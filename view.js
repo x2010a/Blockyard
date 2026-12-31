@@ -16,11 +16,19 @@ function boot(saved) {
   const mine4 = () => { const d = Locker.state.deck?.filter(i => Locker.has(Locker.state, i)); return d && Sim.checkDeck(d).ok ? d : [...Sim.DECK.start]; };
   let onLocker = () => {}; Locker.open(() => onLocker()); let deck = mine4();
   const kept = saved?.world?.v === 15 ? saved.world : null;          // a yard saved by an older version starts fresh
-  let mode = kept?.mode || 'solo', game = kept?.game && kept.game !== 'practice' ? kept.game : 'gold', sides = kept?.teams?.length || 2;
+  let mode = kept?.mode || 'solo', game = kept?.game && kept.game !== 'practice' ? kept.game : 'gold', sides = kept?.teams?.length || 2, bots = kept ? kept.bots?.length ?? sides - 1 : 1, split = false, my = 1;      // my: the team this screen plays for
   const online = () => Net.role === 'host', localWear = () => { const { hat, face, paint, burst } = Locker.state.wear; return { hat, face, paint, burst }; };
-  const seat = (g, pid, name) => { if (!g.players[pid]) { Sim.join(g, pid, 1); if (g.game === 'practice') arm(Sim.me(g, pid)); } const u = Sim.me(g, pid); if (u) u.name = name; }, arm = u => { u.gun = 'blaster'; u.ammo = Sim.GUNS.blaster.start; };
-  const fresh = () => { if (online()) { const g = Sim.create(Date.now() % 1e6, 'bowl', 'friends', game, sides, { 1: sides === 1 ? Sim.LADDER.map(l => l.id) : deck }); for (const q of Net.people) if (q.here) seat(g, q.pid, q.name); return g; }
-    const g = Sim.create(Date.now() % 1e6, 'bowl', mode, game, sides, { 1: sides === 1 ? Sim.LADDER.map(l => l.id) : deck }); Sim.join(g, ME, 1); if (mode === 'friends') { Sim.join(g, 'p2', 1); Sim.join(g, 'p3', 1); } if (g.game === 'practice') { const u = Sim.me(g, ME); u.gun = 'blaster'; u.ammo = Sim.GUNS.blaster.start; } return g; };   // until there is a server, the crew brain plays your friends
+  const arm = u => { u.gun = 'blaster'; u.ammo = Sim.GUNS.blaster.start; }, EVERYTHING = Sim.LADDER.map(l => l.id), present = () => Net.people.filter(q => q.here), deckOf = pid => pid === 'p1' ? deck : Net.deckOf(pid) || Sim.DECK.start;
+  const rivals = () => online() && split && game !== 'practice', humans = () => rivals() ? Math.max(1, present().length) : 1, botsNow = () => game === 'practice' ? 0 : Math.min(bots, 4 - humans());      // how many teams are people, and how many the computer runs
+  // Somebody turning up mid-match in a game of rivals: an empty team first, then one the computer is running, then whichever team has fewest players.
+  const seatFor = (g, pid) => { if (!rivals()) return 1; const busy = t => present().filter(q => q.pid !== pid && Sim.me(g, q.pid)?.team === t).length, open = g.teams.filter(t => !g.out[t]); return open.sort((a, b) => busy(a) - busy(b) || (g.bots || []).includes(a) - (g.bots || []).includes(b) || a - b)[0] || 1; };
+  const seat = (g, pid, name, team = seatFor(g, pid)) => { if (!g.players[pid]) { const alone = !present().some(q => q.pid !== pid && Sim.me(g, q.pid)?.team === team); Sim.join(g, pid, team); if (rivals() && alone) Sim.crewPad(g, team).deck = ['mate', ...deckOf(pid).filter(i => i !== 'mate')]; if (g.game === 'practice') arm(Sim.me(g, pid)); } const u = Sim.me(g, pid); if (u) u.name = name; };
+  const fresh = () => {
+    const H = humans(), B = botsNow(), decks = { 1: game === 'practice' ? EVERYTHING : deck }; sides = game === 'practice' ? 1 : Math.max(2, H + B);          // with nobody to play against there is still a second base, empty, for whoever joins
+    const g = Sim.create(Date.now() % 1e6, 'bowl', online() ? 'friends' : mode, game, sides, decks, Array.from({ length: B }, (_, i) => H + 1 + i));
+    if (online()) { present().forEach((q, i) => seat(g, q.pid, q.name, rivals() ? i + 1 : 1)); return g; }
+    Sim.join(g, ME, 1); if (mode === 'friends') { Sim.join(g, 'p2', 1); Sim.join(g, 'p3', 1); } if (g.game === 'practice') arm(Sim.me(g, ME)); return g;   // offline, the crew brain plays your friends
+  };
   let w = kept || fresh();
   const G = (x, z) => Sim.ground(w, x, z);                       // the rules measure height from the ground; the picture adds the ground back
   let picking = !kept;                                           // choosing a mode before the first match
@@ -201,7 +209,7 @@ function boot(saved) {
       if (big) m.arms.forEach((a, i) => { a.position.z = (u.shots % 2 === i ? -m.kick * .35 : 0) + (u.swings % 2 === i ? jab * 1.3 : 0); });
       if (m.spin) m.spin.rotation.y += dt * (calm ? 0 : 4 + 14 * m.swing);
       if (m.hand) {
-        const skin = u.team === 1 ? (outfits.get(u.id) || wear).paint : '', held = u.gun && u.gun + '|' + (skin || ''); if (m.held !== held) { m.hand.clear(); if (u.gun) m.hand.add(gunModel(u.gun, skin)); m.held = held; }
+        const skin = outfits.has(u.id) ? outfits.get(u.id).paint : u.team === my ? wear.paint : '', held = u.gun && u.gun + '|' + (skin || ''); if (m.held !== held) { m.hand.clear(); if (u.gun) m.hand.add(gunModel(u.gun, skin)); m.held = held; }
         if (m.carry !== u.carry) { m.load.clear(); if (u.carry) m.load.add(blockModel(u.carry)); m.carry = u.carry; }
         m.hand.visible = !u.carry; m.hand.position.z = .5 - m.kick * .2; m.arms.forEach((a, i) => { a.rotation.x = u.carry ? -2.4 : u.stun > 0 ? -1.2 : 0; a.position.z = i ? 0 : jab * .55; a.rotation.y = i ? 0 : jab * .9 - (1 - m.punch) * jab * 2.2; a.scale.set(i ? 1 : 1 + jab * .5, 1, i ? 1 : 1 + jab * .7); }); m.top.rotation.y += Math.sin((1 - m.punch) * Math.PI * 1.5) * jab * .9; m.top.rotation.z = u.stun > 0 ? Math.sin(w.t * 30) * .12 : 0;
       }
@@ -421,7 +429,7 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     if (e.type === 'mark') { if (e.by === Sim.body(w, ME).id) markSound(e.down); return; }
     if (e.type === 'die') {
       puff(e.x, e.y + 1.2, e.z, TEAM[e.team].main, 26, 7); puff(e.x, e.y + 1.2, e.z, C.white, 20, 6); puff(e.x, e.y + 1, e.z, C.ink, 10, 4);
-      const d = domes[domeNext++ % domes.length]; d.life = .8; d.r = 1.6; d.m.position.set(e.x, G(e.x, e.z) + e.y + 1, e.z); feed(e); sound('die'); if (e.killerId && e.team !== 1) { const pid = Object.keys(w.players).find(p => [Sim.me(w, p)?.id, Sim.body(w, p)?.id].includes(e.killerId)), o = pid === ME ? Locker.state.wear : Net.people.find(q => q.pid === pid)?.wear; if (o?.burst) BURST[o.burst]?.(e.x, e.y + 1.2, e.z); }
+      const d = domes[domeNext++ % domes.length]; d.life = .8; d.r = 1.6; d.m.position.set(e.x, G(e.x, e.z) + e.y + 1, e.z); feed(e); sound('die'); if (e.killerId && e.team !== e.kteam) { const pid = Object.keys(w.players).find(p => [Sim.me(w, p)?.id, Sim.body(w, p)?.id].includes(e.killerId)), o = pid === ME ? Locker.state.wear : Net.people.find(q => q.pid === pid)?.wear; if (o?.burst) BURST[o.burst]?.(e.x, e.y + 1.2, e.z); }
       if (!watching && e.unit === Sim.me(w, ME).id) shake(.5); return;
     }
     if (e.type === 'empty' && e.unit !== Sim.body(w, ME).id) return;
@@ -430,24 +438,24 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     if (e.type === 'slam') { const d = domes[domeNext++ % domes.length]; d.life = .8; d.r = e.r; d.m.position.set(e.x, G(e.x, e.z) + .2, e.z); for (let i = 0; i < 22; i++) { const a = i / 22 * 6.283; puff(e.x + Math.sin(a) * 1.6, .3, e.z + Math.cos(a) * 1.6, i % 2 ? C.rockTop : TEAM[e.team].main, 2, 7); } shake(.28); sound('thud'); sound('step'); return; }
     if (e.type === 'stagger') { puff(e.x, e.y, e.z, C.yellow, 30, 8); puff(e.x, e.y, e.z, C.white, 16, 7); shake(.35); sound('disarm'); return; }
     if (e.type === 'hqhit') { if (e.n > 1.4) { puff(e.x, 2.4, e.z, 0xe6ebf3, Math.min(14, 3 + e.n), 6); } if (!(performance.now() - thudAt < 90)) { thudAt = performance.now(); sound('hqhit', Math.min(3, 1 + e.n / 6)); }
-      if (e.team === 1 && !watching && !(w.t - alarmAt < 14)) { alarmAt = w.t; note = [w.t + 3, 'Your HQ is under attack!']; sound('alarm'); } return; }
+      if (e.team === my && !watching && !(w.t - alarmAt < 14)) { alarmAt = w.t; note = [w.t + 3, 'Your HQ is under attack!']; sound('alarm'); } return; }
     if (e.type === 'hqlow') { say(`${TEAMS[e.team]} HQ is down to ${e.left * 100}%`, w.teams.length > 2 ? e.team : 3 - e.team); shake(.25); return; }
-    if (e.type === 'hqdown') { startBig({ x: e.x, z: e.z, r: 9 }); bigSound(); if (e.last || e.team === 1) follow = 'map'; if (!e.last) { say(`${TEAMS[e.team]} is out!${e.by ? ` Knocked out by ${TEAMS[e.by]}` : ''}`, e.team); if (e.team === 1 && !watching) { benched = true; setWatch(true); } else if (!watching) note = [w.t + 3.5, `${TEAMS[e.team]} is out! ${Sim.others(w, 1).length} to go.`]; } return; }
-    if (e.type === 'raid') { say(`${e.by} is wrecking ${TEAMS[e.team]}’s stack`, e.from); if (e.team === 1 && !watching && !(w.t - raidAt < 6)) { raidAt = w.t; note = [w.t + 2.6, `${e.by} is wrecking your stack!`]; sound('stolen'); } return; }
+    if (e.type === 'hqdown') { startBig({ x: e.x, z: e.z, r: 9 }); bigSound(); if (e.last || e.team === my) follow = 'map'; if (!e.last) { say(`${TEAMS[e.team]} is out!${e.by ? ` Knocked out by ${TEAMS[e.by]}` : ''}`, e.team); if (e.team === my && !watching) { benched = true; setWatch(true); } else if (!watching) note = [w.t + 3.5, `${TEAMS[e.team]} is out! ${Sim.others(w, my).length} to go.`]; } return; }
+    if (e.type === 'raid') { say(`${e.by} is wrecking ${TEAMS[e.team]}’s stack`, e.from); if (e.team === my && !watching && !(w.t - raidAt < 6)) { raidAt = w.t; note = [w.t + 2.6, `${e.by} is wrecking your stack!`]; sound('stolen'); } return; }
     if (e.type === 'leave') { puff(e.x, e.y + 1.2, e.z, TEAM[e.team].main, 22, 7); puff(e.x, e.y + 1, e.z, C.white, 12, 5); return; }
     if (e.type === 'swept') { const m = live.get(e.unit); if (m) puff(m.g.position.x, m.g.position.y + .6, m.g.position.z, C.rockTop, 10, 5); return; }
     if (e.type === 'hijack') {
       puff(e.x, e.y, e.z, TEAM[e.team].main, 34, 8); puff(e.x, e.y, e.z, C.white, 14, 5); shake(.2); sound('hijack');
-      const mine = e.by === Sim.me(w, ME)?.id; if (!watching) note = [w.t + 2.6, mine ? `You stole their ${thing[e.kind]}!` : e.from === 1 ? `${e.name} stole your ${thing[e.kind]}!` : `${e.name} stole ${TEAMS[e.from]}’s ${thing[e.kind]}!`];
+      const mine = e.by === Sim.me(w, ME)?.id; if (!watching) note = [w.t + 2.6, mine ? `You stole their ${thing[e.kind]}!` : e.from === my ? `${e.name} stole your ${thing[e.kind]}!` : `${e.name} stole ${TEAMS[e.from]}’s ${thing[e.kind]}!`];
       const el = document.createElement('div'), b = document.createElement('b'); b.textContent = e.name; b.className = 't' + e.team; el.append(b, ` hijacked a ${thing[e.kind]}`); $('feed').prepend(el); while ($('feed').children.length > 4) $('feed').lastChild.remove(); setTimeout(() => el.remove(), 6000); return;
     }
     if (e.type === 'heal') { puff(e.x, e.y + 1, e.z, 0x3fdc86, 18, 4); puff(e.x, e.y + 1.4, e.z, C.white, 8, 3); if (e.unit === Sim.body(w, ME).id) { sound('heal'); if (!watching) note = [w.t + 1.8, `Medipack: +${e.n}% health`]; } return; }
     if (e.type === 'gold') { sound('goldDrop'); say('A golden crate is landing in the middle', 0); return; }
-    if (e.type === 'bank') { sound(e.team === 1 ? 'banked' : 'theyBank'); puff(e.x, 1.6, e.z, 0xffd84a, 44, 9); puff(e.x, 1.6, e.z, TEAM[e.team].main, 24, 7); const d = domes[domeNext++ % domes.length]; d.life = 1; d.r = 3; d.m.position.set(e.x, G(e.x, e.z) + .8, e.z); if (!watching && e.team === 1) shake(.3); say(`${e.by || TEAMS[e.team]} banked a golden crate`, e.team); return; }
+    if (e.type === 'bank') { sound(e.team === my ? 'banked' : 'theyBank'); puff(e.x, 1.6, e.z, 0xffd84a, 44, 9); puff(e.x, 1.6, e.z, TEAM[e.team].main, 24, 7); const d = domes[domeNext++ % domes.length]; d.life = 1; d.r = 3; d.m.position.set(e.x, G(e.x, e.z) + .8, e.z); if (!watching && e.team === my) shake(.3); say(`${e.by || TEAMS[e.team]} banked a golden crate`, e.team); return; }
     if (e.type === 'stolen') { sound('stolen'); puff(e.x, 1.4, e.z, 0xffd84a, 20, 6); say(`${e.by} stole a golden crate from ${TEAMS[e.from]}`, e.team); return; }
     if (e.type === 'nope' && e.locked) { if (e.unit === Sim.me(w, ME).id) note = [w.t + 2, 'Just banked, so it’s locked for a few seconds']; return; }
-    if (e.type === 'supply') { if (e.team === 1 && !watching && !(w.t - supplyAt < 25)) { supplyAt = w.t; note = [w.t + 3.5, 'You’re behind, so crates are landing by your base']; } return; }
-    if (e.type === 'over') { sound(e.team === 1 ? 'won' : 'lost'); return; }
+    if (e.type === 'supply') { if (e.team === my && !watching && !(w.t - supplyAt < 25)) { supplyAt = w.t; note = [w.t + 3.5, 'You’re behind, so crates are landing by your base']; } return; }
+    if (e.type === 'over') { sound(e.team === my ? 'won' : 'lost'); return; }
     if (e.type === 'wreck') { burn(e.x, e.z, 2.6, .6); sound('boom'); shake(.45); puff(e.x, e.y, e.z, TEAM[e.team].main, 40, 9); puff(e.x, e.y, e.z, C.yellow, 34, 9); puff(e.x, e.y, e.z, C.steel, 30, 8); const d = domes[domeNext++ % domes.length]; d.life = 1; d.r = 3.4; d.m.position.set(e.x, G(e.x, e.z) + 1, e.z); return; }
     if (e.type === 'ouch') {
       const m = live.get(e.unit), own = Sim.body(w, ME).id === e.unit; if (!m) return;
@@ -495,13 +503,22 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   /* ---------- cameras: each one places the view and says which way the player is aiming ---------- */
   const cam = new THREE.PerspectiveCamera(38, 1, .5, 260), focus = new THREE.Vector3(0, 4, 20), ray = new THREE.Raycaster(), floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1), spot = new THREE.Vector3();
   const mouse = new THREE.Vector2(0, .3); let mouseSeen = false, lastX = 0, lastY = 0;
+  // Everyone sees their own base at the bottom. Sticks and keys mean what they look like, so they turn with it.
+  const sights = {}; let sight = '';
+  function aimCursor() {
+    const on = view === 'overhead' && !watching && !picking && !isTouch() && menu.hidden && !w.over, want = on ? my : 0; if (want === sight) return; sight = want;
+    if (want && !sights[want]) { const c = '#' + TEAM[want].main.toString(16).padStart(6, '0'), ring = (col, k) => `<g fill="none" stroke="${col}" stroke-width="${k}" stroke-linecap="round"><circle cx="24" cy="24" r="14"/><path d="M24 4v11M24 33v11M4 24h11M33 24h11"/></g><circle cx="24" cy="24" r="${1.4 + k / 2}" fill="${col}"/>`; sights[want] = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48">${ring('#17263b', 9)}${ring('#ffffff', 7)}${ring(c, 3.6)}</svg>`)}") 24 24, crosshair`; }
+    $('view').style.cursor = want ? sights[want] : '';
+  }
+  let homeward = [0, 1]; const spin = (x, z) => [x * homeward[1] + z * homeward[0], z * homeward[1] - x * homeward[0]], unspin = (x, z) => [x * homeward[1] - z * homeward[0], z * homeward[1] + x * homeward[0]];
+  function faceHome() { const u = Sim.me(w, ME); if (u) my = u.team; if (picking || my === 1) homeward = [0, 1]; else { const o = Sim.out(my), d = Math.hypot(o.x, o.z) || 1; homeward = [o.x / d, o.z / d]; } }
   const cameras = {
     overhead: {
       place(b, dt) {
         const wide = picking || (watching && follow === 'map'), far = wide ? 2.05 * Math.max(1, 1.32 / cam.aspect) : (b.kind === 'mech' ? 1.4 : 1.2) * (big && big.t < 2.4 ? 1.3 : 1) * Math.max(1, 1.05 / Math.sqrt(cam.aspect)); this.far = (this.far || far) + (far - (this.far || far)) * Math.min(1, dt * 3);
-        const lead = mouseSeen && !watching ? 1.6 : 0; if (wide) spot.set(0, 1, picking ? .5 : 1.8); else spot.set(b.x + mouse.x * lead, G(b.x, b.z), cam.aspect > 1.1 ? Math.min(17.5, b.z - mouse.y * lead) : b.z - mouse.y * lead + (watching ? 0 : 2.6)); if (big && big.t < 1.7 && !wide) { spot.x += (big.x - spot.x) * .42; spot.z += (big.z - 3 - spot.z) * .42; }   // look towards the Big One
+        const lead = mouseSeen && !watching ? 1.6 : 0; if (wide) spot.set(0, 1, picking ? .5 : 1.8); else { const [x, z] = unspin(b.x, b.z); spot.set(x + mouse.x * lead, G(b.x, b.z), cam.aspect > 1.1 ? Math.min(17.5, z - mouse.y * lead) : z - mouse.y * lead + (watching ? 0 : 2.6)); } if (big && big.t < 1.7 && !wide) { const [x, z] = unspin(big.x, big.z); spot.x += (x - spot.x) * .42; spot.z += (z - 3 - spot.z) * .42; } { const [x, z] = spin(spot.x, spot.z); spot.x = x; spot.z = z; }   // look towards the Big One
         focus.lerp(spot, Math.min(1, dt * (watching ? 3 : 7)));
-        cam.position.set(focus.x, focus.y + 18 * this.far, focus.z + 15.5 * this.far); cam.lookAt(focus.x, focus.y + .5, focus.z + 1); },
+        const [ox, oz] = spin(0, 15.5 * this.far), [lx, lz] = spin(0, 1); cam.position.set(focus.x + ox, focus.y + 18 * this.far, focus.z + oz); cam.lookAt(focus.x + lx, focus.y + .5, focus.z + lz); },
       aim(b) { ray.setFromCamera(mouse, cam); let h = G(b.x, b.z); for (let i = 0; i < 4; i++) { floor.constant = -(h + 1); if (!ray.ray.intersectPlane(floor, spot)) return [0, 0]; h = G(spot.x, spot.z); } return [spot.x - b.x, spot.z - b.z]; }
     }
     ,
@@ -574,7 +591,7 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     if (next !== view) { view = next; const inside = view === 'cockpit'; if (inside) { eye.yaw = b.aim; eye.pitch = -.08; eye.rise = null; } else { look = null; } cam.near = inside ? .12 : .5; document.body.classList.toggle('fps', inside); size(); }
     if (locked() && (!fps || watching || picking || w.over)) release();
     const loose = view === 'cockpit' && !isTouch() && !locked() && menu.hidden && performance.now() - freedAt > 650; $('free').hidden = !(loose && (lockable || w.t < stuckTill)); if (!lockable && !toldStuck && loose) { toldStuck = true; stuckTill = w.t + 7; $('free').innerHTML = 'Your browser won’t hold the mouse here<small>Move to the edge to keep turning, or try Full screen</small>'; }
-    document.body.classList.toggle('nocursor', view === 'cockpit' && !isTouch() && menu.hidden && !(loose && lockable)); if (!menu.hidden) $('mouse-log').textContent = 'Mouse: ' + mouseLog;
+    aimCursor(); document.body.classList.toggle('nocursor', view === 'cockpit' && !isTouch() && menu.hidden && !(loose && lockable)); if (!menu.hidden) $('mouse-log').textContent = 'Mouse: ' + mouseLog;
     if (view === 'cockpit') { if (keys.ArrowLeft) eye.turn(-dt * 2.4, 0); if (keys.ArrowRight) eye.turn(dt * 2.4, 0); if (!lockable && !isTouch() && mouseSeen && menu.hidden) { const e = Math.abs(mouse.x) > .72 ? (Math.abs(mouse.x) - .72) / .28 * Math.sign(mouse.x) : 0; eye.turn(e * dt * 3, 0); } }
     const t = $('tView'), v = $('fpv'), say = fps ? 'Third person' : 'First person'; if (v.textContent !== say) v.textContent = t.textContent = say;
     const away = view === 'cockpit' && !Sim.padNear(w, u, 7); document.body.classList.toggle('nopanel', away);
@@ -605,14 +622,20 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
    for (const k of ['onpointerup', 'onpointercancel', 'onpointerleave']) $('tFire')[k] = () => { thumb = false; };
   $('mute').onclick = () => { muted = !muted; wake(); label(); try { localStorage.setItem('yard-mute', muted ? '1' : '0'); } catch (e) {} };
   let benched = false;                                          // our headquarters fell and the match went on without us
-  const restart = () => { w = fresh(); staged(); if (online() && !picking) Net.begin(); }, staged = () => { played = 0; delete $('over').dataset.t; buildStage(); showSides(); showLadder(); if (benched) { benched = false; setWatch(false); started = false; } note = null; critAt = supplyAt = alarmAt = raidAt = -99; $('feed').textContent = ''; for (const [, m] of live) scene.remove(m.g); live.clear(); if (big) big.t = 99; for (const o of reds) o.t = 99; sweep(); document.activeElement?.blur?.(); };
+  const restart = () => { w = fresh(); staged(); if (online() && !picking) Net.begin(); }, staged = () => { played = 0; faceHome(); if (Sim.me(w, ME)) eye.yaw = Sim.me(w, ME).aim; delete $('over').dataset.t; buildStage(); showSides(); showLadder(); if (benched) { benched = false; setWatch(false); started = false; } note = null; critAt = supplyAt = alarmAt = raidAt = -99; $('feed').textContent = ''; for (const [, m] of live) scene.remove(m.g); live.clear(); if (big) big.t = 99; for (const o of reds) o.t = 99; sweep(); document.activeElement?.blur?.(); };
   $('again').onclick = restart;
   function showSides() {
-    document.body.classList.toggle('many', w.teams.length > 2); document.body.classList.toggle('range', w.teams.length === 1); $('pick-modes').hidden = $('ask-mode').hidden = sides === 1; $('pick-range').hidden = sides !== 1; $('deck-open').hidden = sides === 1; for (const t of [1, 2, 3, 4]) $('sides-' + t).setAttribute('aria-pressed', sides === t); for (const t of [2, 3, 4]) { $('s' + t).hidden = !w.teams.includes(t); $('plan' + t).hidden = !w.teams.includes(t); }
-    $('say-gold').textContent = `Grab them from the middle and bank ${sides > 2 ? 'three' : 'five'}. Steal theirs.`; $('say-hq').textContent = sides > 2 ? 'Lose yours and you’re out. The last one standing wins.' : 'Red’s is at ten o’clock, yours at four. Bring explosives.'; $('say-kills').textContent = sides > 2 ? 'Every team for itself. First to ten kills.' : 'First team to ten kills.';
+    document.body.classList.toggle('many', w.teams.length > 2); document.body.classList.toggle('range', w.teams.length === 1); for (const t of [2, 3, 4]) { $('s' + t).hidden = !w.teams.includes(t); $('plan' + t).hidden = !w.teams.includes(t); }
+    const room = online() && Net.people.length > 0, H = room && split ? Math.max(1, present().length) : 1, B = Math.min(bots, 4 - H), n = Math.max(2, H + B), here = present();
+    $('pick-practice').hidden = B > 0; $('pick-modes').classList.toggle('four', !B); for (const t of [1, 2, 3, 4]) { $('sides-' + t).setAttribute('aria-pressed', B === t - 1); $('sides-' + t).disabled = t - 1 > 4 - H; }
+    $('pick-split').hidden = !room; $('split-no').setAttribute('aria-pressed', !split); $('split-yes').setAttribute('aria-pressed', split);
+    const say = room && split ? here.length > 1 ? here.map((q, i) => `${q.name} is ${TEAMS[i + 1]}`).join(', ') + '.' : 'Everyone gets their own team. You’re Blue, and the first friend to join is Red.' : B ? '' : room ? 'Nobody to fight. Pick “Own teams” to play against each other.' : Net.can() ? 'No computer players: have a wander, or play online to face a friend.' : 'No computer players: just you and the crates.';
+    $('pick-note').textContent = say; $('pick-note').hidden = !say;
+    $('say-gold').textContent = `Grab them from the middle and bank ${n > 2 ? 'three' : 'five'}. Steal theirs.`; $('say-hq').textContent = n > 2 ? 'Lose yours and you’re out. The last one standing wins.' : room && split ? 'Knock down theirs before they get yours. Bring explosives.' : 'Red’s is at ten o’clock, yours at four. Bring explosives.'; $('say-kills').textContent = n > 2 ? 'Every team for itself. First to ten kills.' : 'First team to ten kills.';
   }
-  $('pick-practice').onclick = () => { wake(); restart(); choose(false); if (fps) grab(); };
-  for (const t of [1, 2, 3, 4]) $('sides-' + t).onclick = () => { wake(); sides = t; restart(); };
+  for (const v of [false, true]) $(v ? 'split-yes' : 'split-no').onclick = () => { wake(); split = v; if (game === 'practice') game = 'gold'; restart(); Net.update(); };
+  $('pick-practice').onclick = () => { wake(); game = 'practice'; restart(); choose(false); if (fps) grab(); };
+  for (const t of [1, 2, 3, 4]) $('sides-' + t).onclick = () => { wake(); bots = t - 1; if (game === 'practice') game = 'gold'; restart(); };
   showSides();
   const choose = on => { picking = on; $('pick').hidden = !on; document.body.classList.toggle('picking', on); if (on) { $('over').hidden = true; setWatch(false); toggleMenu(false); started = false; } if (online()) on ? Net.lobby() : Net.begin(); };
   $('change').onclick = () => choose(true); $('reset').onclick = () => Net.role === 'guest' ? openNet(true) : choose(true);
@@ -622,9 +645,9 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   let watching = !!saved?.watching, follow = saved?.follow || 'action', speed = 1, thoughts = false, star = null, starAt = -9; const cheats = { god: false, ammo: false };
   const menu = $('dev'), opts = {
     mode: [['watch', 'Watch the match', () => watching, () => setWatch(true)], ['join', 'Join the game', () => !watching, () => setWatch(false)]],
-    game: [['gold', 'Golden crates', () => game === 'gold', () => { game = 'gold'; restart(); }], ['hq', 'Destroy the HQ', () => game === 'hq', () => { game = 'hq'; restart(); }], ['kills', 'First to 10 kills', () => game === 'kills', () => { game = 'kills'; restart(); }]],
+    game: [['gold', 'Golden crates', () => game === 'gold', () => { game = 'gold'; restart(); }], ['hq', 'Destroy the HQ', () => game === 'hq', () => { game = 'hq'; restart(); }], ['kills', 'First to 10 kills', () => game === 'kills', () => { game = 'kills'; restart(); }], ['practice', 'Shooting range', () => game === 'practice', () => { game = 'practice'; restart(); }]],
     rules: [['solo', 'Solo: start with one, build your crew', () => mode === 'solo', () => { mode = 'solo'; restart(); }], ['friends', 'Friends: 3 a side, back in 3 s', () => mode === 'friends', () => { mode = 'friends'; restart(); }]],
-    sides: [1, 2, 3, 4].map(n => ['n' + n, ['None: shooting range', '1 enemy', '2 enemies', '3 enemies'][n - 1], () => sides === n, () => { sides = n; restart(); }]),
+    sides: [1, 2, 3, 4].map(n => ['n' + n, ['None', '1 team', '2 teams', '3 teams'][n - 1], () => bots === n - 1, () => { bots = n - 1; if (game === 'practice') game = 'gold'; restart(); }]),
     camera: [['action', 'Follow the action', () => follow === 'action', () => { follow = 'action'; }], ['map', 'Whole bowl', () => follow === 'map', () => { follow = 'map'; }], ['next', 'Next character', () => typeof follow === 'number', () => hop(1)]],
     packs: [['gift', 'Give me a pack', null, () => Locker.gift()], ['all', 'Unlock everything', null, () => Locker.all()], ['again', 'Start my collection over', null, () => Locker.again()]],
     speed: [0, .5, 1, 2, 4].map(n => ['s' + n, n ? n + '×' : 'Pause', () => speed === n, () => { speed = n; }]),
@@ -635,7 +658,7 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   for (const k in opts) { const box = $('dev-' + k); for (const [id, text, , act] of opts[k]) { const b = document.createElement('button'); b.id = 'dev-' + id; b.textContent = text; b.onclick = () => { wake(); act(); b.blur(); showMenu(); }; box.append(b); } }
   function showMenu() { for (const k in opts) for (const [id, , on] of opts[k]) if (on) $('dev-' + id).setAttribute('aria-pressed', !!on()); $('dev-only').hidden = watching; }
   function toggleMenu(on = menu.hidden) { if (on) release(); menu.hidden = !on; if (on) showMenu(); }
-  function setWatch(on) { if (!on && w.out[1] && !w.over && !picking) return; /* no way back in once our HQ is gone */ watching = on; $('wJoin').hidden = !!w.out[1]; started = true; star = null; document.body.classList.toggle('watch', on); if (!on) { for (const k in keys) keys[k] = false; firing = thumb = false; } }
+  function setWatch(on) { if (!on && w.out[my] && !w.over && !picking) return; /* no way back in once our HQ is gone */ watching = on; $('wJoin').hidden = !!w.out[my]; started = true; star = null; document.body.classList.toggle('watch', on); if (!on) { for (const k in keys) keys[k] = false; firing = thumb = false; } }
   $('score').onclick = () => { if (Net.role !== 'guest') toggleMenu(); }; $('dev-close').onclick = () => toggleMenu(false);
   addEventListener('keydown', e => { if (e.code === 'Backquote' || e.key === '~' || e.key === '`') { e.preventDefault(); if (!picking && Net.role !== 'guest') toggleMenu(); } else if (e.code === 'Escape') toggleMenu(false); });
   document.body.classList.toggle('watch', watching); $('pick').hidden = !picking; document.body.classList.toggle('picking', picking);
@@ -666,8 +689,9 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     if (watching) { press.use = press.build = press.jump = press.hit = press.fire = false; press.order = null; return { mx: 0, mz: 0, ax: 0, az: 0, auto: true }; }
     const b = Sim.body(w, ME); let mx = stick?.mx || 0, mz = stick?.mz || 0, a = [0, 0];
     const inside = view === 'cockpit'; for (const k in K) if (keys[k] && !(inside && /Left|Right/.test(k))) { mx += K[k][0]; mz += K[k][1]; }
-    if (inside) { const s = Math.sin(eye.yaw), c = Math.cos(eye.yaw), f = -mz, q = mx; mx = s * f - c * q; mz = c * f + s * q; a = eye.aim(b); } else
-    if (isTouch()) {}                                          // thumbs: the rules handle aim assist
+    if (inside) { const s = Math.sin(eye.yaw), c = Math.cos(eye.yaw), f = -mz, q = mx; mx = s * f - c * q; mz = c * f + s * q; a = eye.aim(b); }
+    if (!inside)    [mx, mz] = spin(mx, mz);
+    if (inside) {} else if (isTouch()) {}                                          // thumbs: the rules handle aim assist
     else if (mouseSeen) a = cameras[view].aim(b);
     const i = { mx, mz, ax: a[0], az: a[1], fire: firing || thumb || press.fire, use: press.use, build: press.build, order: press.order, look: inside ? eye.look() : null, assist: isTouch() && !inside, jump: press.jump, hit: !!keys.KeyF || held.mouse || held.thumb || press.hit }; press.use = press.build = press.jump = press.hit = press.fire = false; press.order = null; return i;
   }
@@ -682,7 +706,7 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   }
   let list = [], cells = []; const tags = new Map();             // the recipes along the bottom: only what we brought
   function showLadder() {
-    list = Sim.inDeck(Sim.crewPad(w, 1)); if (list.length > 12) list = list.filter(l => l.id !== 'mate'); $('ladder').style.setProperty('--n', list.length); $('ladder').classList.toggle('lots', list.length > 10);
+    list = Sim.inDeck(Sim.crewPad(w, my)); if (list.length > 12) list = list.filter(l => l.id !== 'mate'); $('ladder').style.setProperty('--n', list.length); $('ladder').classList.toggle('lots', list.length > 10);
     $('ladder').innerHTML = list.map(l => `<li><button id="order-${l.id}" aria-label="Order the crew to build: ${l.name}">${shape(l)}${l.name}</button></li>`).join('');
     cells = [...$('ladder').querySelectorAll('button')]; cells.forEach((c, i) => { c.onclick = () => { wake(); started = true; press.order = list[i].id; c.blur(); }; });
   }
@@ -692,7 +716,7 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   let draft = [...deck]; const owns = id => Locker.has(Locker.state, id);
   $('deck-list').innerHTML = Sim.LADDER.filter(l => l.pts).map(l => `<li><button id="bring-${l.id}" aria-pressed="false">${shape(l)}<span><b>${{ grenade: 'Grenades', hook: 'Hook gun', flame: 'Flamethrower', magnet: 'Magnet truck' }[l.id] || l.name}</b><em>${about[l.id]}</em><small>${l.n} ${l.n === 1 ? 'crate' : 'crates'}</small></span><i>${l.pts}</i></button></li>`).join('');
   function showDeck() {
-    const c = Sim.checkDeck(draft); for (const l of Sim.LADDER) if (l.pts) { const b = $('bring-' + l.id), o = owns(l.id); b.setAttribute('aria-pressed', draft.includes(l.id)); b.disabled = !o; b.querySelector('small').textContent = o ? `${l.n} ${l.n === 1 ? 'crate' : 'crates'}` : 'Comes in packs. Try it in the shooting range (0 enemies).'; }
+    const c = Sim.checkDeck(draft); for (const l of Sim.LADDER) if (l.pts) { const b = $('bring-' + l.id), o = owns(l.id); b.setAttribute('aria-pressed', draft.includes(l.id)); b.disabled = !o; b.querySelector('small').textContent = o ? `${l.n} ${l.n === 1 ? 'crate' : 'crates'}` : 'Comes in packs. Try it in the shooting range (0 computer teams).'; }
     $('deck-points').textContent = `${c.pts} of ${Sim.DECK.points} points`; $('deck-count').textContent = `${c.n} of ${Sim.DECK.slots} items`; $('deck-bar').style.width = Math.min(100, c.pts / Sim.DECK.points * 100) + '%'; $('deck').classList.toggle('over', c.pts > Sim.DECK.points || c.n > Sim.DECK.slots);
     $('deck-say').textContent = c.why || (c.pts < Sim.DECK.points && c.n < Sim.DECK.slots ? `${Sim.DECK.points - c.pts} ${Sim.DECK.points - c.pts === 1 ? 'point' : 'points'} left to spend` : 'Ready to go'); $('deck-done').disabled = !c.ok;
     const now = Sim.checkDeck(deck); $('deck-open').querySelector('em').textContent = `${now.n} items, ${now.pts} of ${Sim.DECK.points} points`; $('deck-mini').innerHTML = Sim.inDeck({ deck }).map(shape).join('');
@@ -763,10 +787,10 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   // What a match is worth. You have to have played it, not watched it.
   let played = 0, paid = !!w.over;
   function settle() {
-    if (!w.over) { paid = false; if (!watching && !picking && started) played += 1 / 60; return; } if (paid) return; paid = true; const won = w.over.team === 1, counts = w.game !== 'practice' && (played > 40 || benched), before = waiting(); played = 0; if (full()) return showPackButtons();
-    if (counts) Locker.earn(won); showPackButtons(); if (!counts) $('over-pack').querySelector('span').textContent = 'Play the match yourself to earn packs'; else if (waiting() > before) $('over-pack').querySelector('span').textContent = won ? 'You won a pack!' : 'That makes three: you earned a pack!';
+    if (!w.over) { paid = false; if (!watching && !picking && started) played += 1 / 60; return; } if (paid) return; paid = true; const won = w.over.team === my, met = !w.bots || w.bots.length > 0 || new Set(Object.keys(w.players).map(p => Sim.me(w, p)?.team)).size > 1, counts = met && w.game !== 'practice' && (played > 40 || benched), before = waiting(); played = 0; if (full()) return showPackButtons();
+    if (counts) Locker.earn(won); showPackButtons(); if (!counts) $('over-pack').querySelector('span').textContent = met ? 'Play the match yourself to earn packs' : 'Nobody to beat, so no pack this time'; else if (waiting() > before) $('over-pack').querySelector('span').textContent = won ? 'You won a pack!' : 'That makes three: you earned a pack!';
   }
-  let lastWear = ''; onLocker = () => { const o = JSON.stringify(localWear()); if (Net.role && o !== lastWear) Net.rewear(); lastWear = o; const d = mine4(); if (d.join() !== deck.join()) deck = d; if ($('deck').hidden) draft = [...deck]; showDeck(); showPackButtons(); if (!$('locker').hidden) showLocker(); };
+  let lastWear = ''; onLocker = () => { const d = mine4(); if (d.join() !== deck.join()) deck = d; const o = JSON.stringify([localWear(), deck]); if (Net.role && o !== lastWear) Net.rewear(); lastWear = o; if ($('deck').hidden) draft = [...deck]; showDeck(); showPackButtons(); if (!$('locker').hidden) showLocker(); };
   showPackButtons();
   const thing = { blaster: 'blaster', rocket: 'rocket launcher', minigun: 'minigun', grenade: 'grenade launcher', shotgun: 'shotgun', nuke: 'Big One', mate: 'new mate', tank: 'tank', mech: 'mech', hook: 'hook gun', flame: 'flamethrower', sniper: 'sniper rifle', jeep: 'jeep', magnet: 'magnet truck' }; let lastHint = '';
   const stars = u => u.slaps && w.t - u.slapAt < Sim.MELEE.window ? ' ' + '★'.repeat(u.slaps) + '☆'.repeat(Sim.MELEE.combo - u.slaps) : '';
@@ -780,7 +804,7 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     else if (watching) h = '';
     else if (dead) h = `Knocked out. Back in ${Math.max(1, Math.ceil(u.back))}.`;
     else if (note && note[0] > w.t) h = note[1];
-    else if (!started) h = `${w.game === 'practice' ? 'Shooting range: no enemies, just targets' : w.game === 'gold' ? `Bank ${w.goal} golden crates to win` : w.game === 'hq' ? w.teams.length > 2 ? 'Be the last HQ standing' : 'Destroy the red HQ to win' : `First to ${w.goal} kills`}. ${view === 'cockpit' ? T ? 'Left thumb walks, right thumb looks.' : 'Click, then WASD and mouse.' : T ? 'Drag to walk.' : 'Click, then use WASD.'}`;
+    else if (!started) h = `${w.game === 'practice' ? 'Shooting range: no enemies, just targets' : w.game === 'gold' ? `Bank ${w.goal} golden crates to win` : w.game === 'hq' ? w.teams.length > 2 ? 'Be the last HQ standing' : `Destroy the ${TEAMS[Sim.others(w, my)[0]] || 'other'} HQ to win` : `First to ${w.goal} kills`}. ${view === 'cockpit' ? T ? 'Left thumb walks, right thumb looks.' : 'Click, then WASD and mouse.' : T ? 'Drag to walk.' : 'Click, then use WASD.'}`;
     else if (u.carry === 'gold') h = T ? 'Take it to the gold rack by your pad, or throw it in' : 'Take it to the gold rack by your pad, or click to throw it';
     else if (t?.what === 'steal') h = t.locked ? 'Just banked. Locked for a few seconds.' : `${E} steals a golden crate!`;
     else if (t?.what === 'grab' && t.block.type === 'gold') h = `${E} picks up the golden crate`;
@@ -788,7 +812,7 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     else if (u.carry && u.load?.fuse !== undefined) h = t?.what === 'place' ? `${T ? 'Stack it and build' : 'E stacks it, then Q'}, or ${T ? 'throw it' : 'click to throw it'}!` : T ? 'It’s going to blow! Throw it!' : 'It’s going to blow! Click to throw it!';
     else if (u.carry === 'boom' && t?.what !== 'place') h = 'Explosive! Build with it for an advanced weapon.';
     else if (t?.what === 'place') h = t.pad.plan?.ordered ? `${E} adds it to the crew’s stack` : T ? view === 'cockpit' ? 'Look at the corner you want, then Stack' : 'Step round the pad to pick a corner' : view === 'cockpit' ? 'E stacks it. Look at the corner you want.' : 'E stacks it. Point the mouse to pick a corner.';
-    else if (u.carry) h = n >= Sim.FULL ? 'The pad is full' : 'Carry it to the blue pad, or throw it';
+    else if (u.carry) h = n >= Sim.FULL ? 'The pad is full' : 'Carry it to your pad, or throw it';
     else if (t?.what === 'enter') h = t.unit.team === u.team ? `${E} climbs into the ${thing[t.unit.kind]}` : `${E} hijacks their ${thing[t.unit.kind]}!`;
     else if (t?.what === 'take' && t.pad.team !== u.team) h = `${T ? 'Tap Swipe' : 'E'} to pull a crate off ${TEAMS[t.pad.team]}’s stack. Then throw it!`;
     else if (t?.what === 'arm') { const nm = g => `${g.endsWith('_x') ? 'advanced ' : ''}${{ rocket: 'rocket launcher', grenade: 'grenade launcher', nuke: 'Big One', hook: 'hook gun', flame: 'flamethrower', sniper: 'sniper rifle' }[base(g)] || base(g)}`, left = t.gun.dropped ? t.gun.ammoLeft : Sim.GUNS[t.gun.gun].start; h = u.gun === t.gun.gun ? `${T ? 'Tap Ammo' : 'E'} to take what’s left in it` : u.gun ? `${T ? 'Tap Swap' : 'E'} to trade your ${nm(u.gun)} for the ${nm(t.gun.gun)} (${left} left)` : `${T ? 'Tap Pick up' : 'E'} for the ${nm(t.gun.gun)}`; }
@@ -804,7 +828,7 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     if (T) { $('tUse').classList.toggle('dim', !t); $('tBuild').classList.toggle('dim', !r || !!u.riding); $('tHit').classList.toggle('dim', !!u.carry); const ft = u.carry ? 'Throw' : 'Fire'; if ($('tFire').textContent !== ft) $('tFire').textContent = ft; $('tJump').classList.toggle('dim', !!Sim.KINDS[body.kind].wheels); }
     if (h !== lastHint) { $('hint').textContent = lastHint = h; $('hint').hidden = !h; }
     if (watching) { const f = typeof follow === 'number' && w.units.concat(w.dead).find(v => v.id === follow), name = f ? f.name : follow === 'map' ? 'Whole bowl' : 'Following the action'; if ($('wName').textContent !== name) $('wName').textContent = name; $('wName').className = f ? 't' + f.team : ''; $('wMap').textContent = follow === 'map' ? 'Close up' : 'Whole bowl'; }
-    const gold = w.game === 'hq' ? Sim.others(w, 1).map(t => { const q = Sim.hqOf(w, t); return { x: q.x, z: q.z, team: t, d: Math.hypot(q.x - body.x, q.z - body.z) }; }).sort((a, b) => a.d - b.d)[0] : Sim.goldNow(w), arrow = $('arrow'); let away = false;     // an arrow at the edge when the golden crate is off screen
+    const gold = w.game === 'hq' ? Sim.others(w, my).map(t => { const q = Sim.hqOf(w, t); return { x: q.x, z: q.z, team: t, d: Math.hypot(q.x - body.x, q.z - body.z) }; }).sort((a, b) => a.d - b.d)[0] : Sim.goldNow(w), arrow = $('arrow'); let away = false;     // an arrow at the edge when the golden crate is off screen
     if (gold && !w.over && !picking && !(w.game === 'hq' && watching)) { spot.set(gold.x, G(gold.x, gold.z) + 1.5, gold.z).project(cam); if (spot.z > 1) { spot.x *= -9; spot.y = -Math.abs(spot.y) - 2; } const m = Math.max(Math.abs(spot.x), Math.abs(spot.y)); away = m > .96; if (away) { const a = Math.atan2(-spot.y, spot.x), hx = innerWidth / 2 - 44, hy = innerHeight / 2 - 44, k = Math.min(hx / Math.max(.01, Math.abs(Math.cos(a))), hy / Math.max(.01, Math.abs(Math.sin(a)))), low = document.body.classList.contains('watch') ? 80 : 150; arrow.style.transform = `translate(${innerWidth / 2 + Math.cos(a) * k}px,${Math.min(innerHeight - low, Math.max(84, innerHeight / 2 + Math.sin(a) * k))}px) rotate(${a}rad)`; arrow.className = gold.team ? 't' + gold.team : ''; } }
     arrow.hidden = !away;
     const crew = Sim.crewPad(w, u.team), plan = crew.plan, mates = Sim.crewOf(w, ME);
@@ -848,7 +872,7 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     const dt = Math.min(.1, (now - last) / 1000 || TICK); last = now;
     if (Net.role === 'guest') { freeze = 0; const g = Net.frame(dt, readInput, hear); if (g) w = g; } else advance(dt);
     owed = Math.min(owed, TICK * 2); hurtGlow = Math.max(0, hurtGlow - dt * 1.8); $('hurt').style.opacity = watching ? 0 : Math.max(hurtGlow * .8, Sim.me(w, ME).hp < 7 && !Sim.isDead(w, Sim.me(w, ME)) ? .45 : 0);
-    const b = subject(); chooseView(b, dt); cameras[view].place(b, dt);
+    faceHome(); const b = subject(); chooseView(b, dt); cameras[view].place(b, dt);
     drawWorld(dt); drawMine(b, dt); if (view === 'cockpit') { const m = live.get(b.id); if (m) m.g.visible = false; } drawAim(b, dt); drawTicking(); drawHits(dt); drawBig(dt); drawReds(dt); drawDust(dt * (slow() < 1 ? .45 : 1)); words();
     sun.position.set(focus.x * .4 - 14, 36, focus.z * .4 + 12); sun.target.position.set(focus.x * .4, 2, focus.z * .4);
     shakeAmt = Math.max(0, shakeAmt - dt * 1.6); const s = shakeAmt * shakeAmt * (view === 'cockpit' ? .5 : 2.2); cam.position.x += Math.sin(now * .09) * s; cam.position.y += Math.sin(now * .113) * s;
@@ -861,21 +885,21 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   function showNet() {
     const R = Net.role, inRoom = !!Net.people.length, here = Net.people.filter(q => q.here).length, guest = R === 'guest';
     $('net-ask').hidden = !!R; $('net-room').hidden = !inRoom; $('net-say').textContent = netBusy || netSay; $('net-say').hidden = !(netBusy || netSay); $('net-code').textContent = Net.code; $('net-link').value = Net.code ? roomLink() : '';
-    $('net-people').replaceChildren(...Array.from({ length: Net.MOST }, (_, i) => { const q = Net.people[i], li = el('li', q?.here ? '' : 'free', !q ? 'Waiting for someone' : q.name + (q.pid === Net.me ? ' (you)' : q.pid === 'p1' ? ' (host)' : '') + (q.here ? '' : ', left')); return li; }));
-    $('net-next').textContent = guest ? Net.playing ? '' : `You’re in! Waiting for ${Net.people[0]?.name || 'the host'} to start the match.` : here > 1 ? 'Everyone in? Pick a mode to start. More friends can join during the match.' : 'Send the link or the code to your friends. You can also start now and let them join later.';
+    $('net-people').replaceChildren(...Array.from({ length: Net.MOST }, (_, i) => { const q = Net.people[i], li = el('li', q?.here ? 'c' + q.team : 'free', !q ? 'Waiting for someone' : q.name + (q.pid === Net.me ? ' (you)' : q.pid === 'p1' ? ' (host)' : '') + (q.here ? '' : ', left')); return li; }));
+    $('net-next').textContent = guest ? Net.playing ? '' : `You’re in! Waiting for ${Net.people[0]?.name || 'the host'} to start the match.${new Set(Net.people.map(q => q.team)).size > 1 ? ` You’re ${TEAMS[Net.people.find(q => q.pid === Net.me)?.team || 1]}.` : ''}` : here > 1 ? 'Everyone in? Pick a mode to start, on the same team or against each other. More friends can join during the match.' : 'Send the link or the code to your friends. You can also start now and let them join later.';
     $('net-go').hidden = guest && !Net.playing; $('net-go').textContent = guest ? 'Back to the match' : picking ? 'Choose a mode' : 'Back to the match'; $('net-leave').hidden = !R; $('net-leave').textContent = guest ? 'Leave' : inRoom ? 'Close the room' : 'Cancel'; $('net-back').hidden = !!R;
     $('net-open').querySelector('b').textContent = R === 'host' && inRoom ? `Room ${Net.code}` : 'Play online'; $('net-open').querySelector('em').textContent = R === 'host' && inRoom ? `${here} of ${Net.MOST} players` : 'With up to 3 friends'; $('net-open').classList.toggle('ready', R === 'host' && here > 1); $('reset').textContent = guest ? 'Room' : 'New game';
     document.body.classList.toggle('guest', guest);
   }
   const myNetName = () => { const n = Net.cleanName($('net-name').value || 'Player'); store('yard-name', n); $('net-name').value = n; return n; };
   // Back to playing alone, whatever happened.
-  function goSolo() { ME = 'p1'; picking = true; restart(); choose(true); $('pick').hidden = true; showNet(); }
+  function goSolo() { ME = 'p1'; my = 1; picking = true; restart(); choose(true); $('pick').hidden = true; showNet(); }
   Net.use({
-    wear: localWear, people: () => { showNet(); if (Net.role === 'guest' && !Net.playing && !picking) { picking = true; document.body.classList.add('picking'); $('over').hidden = true; setWatch(false); started = false; openNet(true); } },
+    wear: localWear, deck: () => deck, team: pid => Net.playing ? Sim.me(w, pid)?.team : split ? present().findIndex(q => q.pid === pid) + 1 : 1, people: () => { showNet(); if (online()) showSides(); if (Net.role === 'guest' && !Net.playing && !picking) { picking = true; document.body.classList.add('picking'); $('over').hidden = true; setWatch(false); started = false; openNet(true); } },
     status: (k, why) => { netBusy = k === 'retry' ? 'Lost the connection. Trying to get back in…' : ''; netSay = k === 'failed' ? why : ''; if (k === 'failed') { goSolo(); openNet(true); } else showNet(); },
     stage: g => { w = g; ME = Net.me; sides = g.teams.length; picking = false; staged(); $('pick').hidden = true; $('net').hidden = true; document.body.classList.remove('picking'); setWatch(false); started = true; showNet(); if (fps) grab(); },
     ticked: () => settle(), tick: () => { hiddenTick(); },
-    joined: (pid, name) => { seat(w, pid, name); say(`${name} joined`, 1); }, left: (pid, name) => { if (Net.playing) say(`${name} left. The crew brain takes over.`, 1); }
+    joined: (pid, name) => { seat(w, pid, name); const t = Sim.me(w, pid)?.team || 1; say(split ? `${name} joined as ${TEAMS[t]}` : `${name} joined`, t); }, left: (pid, name) => { if (Net.playing) say(`${name} left. The crew brain takes over.`, Sim.me(w, pid)?.team || 1); }
   });
   document.addEventListener('visibilitychange', () => { hiddenAt = performance.now(); });
   $('net-open').hidden = !Net.can(); $('pick-mine').classList.toggle('three', Net.can());
