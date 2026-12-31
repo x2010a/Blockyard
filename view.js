@@ -16,7 +16,7 @@ function boot(saved) {
   const mine4 = () => { const d = Locker.state.deck?.filter(i => Locker.has(Locker.state, i)); return d && Sim.checkDeck(d).ok ? d : [...Sim.DECK.start]; };
   let onLocker = () => {}; Locker.open(() => onLocker()); let deck = mine4(), perks = Sim.checkPicks(Locker.state.perks);
   const kept = saved?.world?.v === 16 ? saved.world : null;          // a yard saved by an older version starts fresh
-  let mode = kept?.mode || 'solo', game = kept?.game && kept.game !== 'practice' ? kept.game : 'gold', sides = kept?.teams?.length || 2, bots = kept ? kept.bots?.length ?? sides - 1 : 1, split = false, my = 1;      // my: the team this screen plays for
+  let mode = kept?.mode || 'solo', game = kept?.game && kept.game !== 'practice' ? kept.game : 'gold', sides = kept?.teams?.length || 2, bots = kept ? kept.bots?.length ?? sides - 1 : 1, skill = 2, map = kept?.map === 'spinner' ? 'spinner' : 'bowl', split = false, my = 1; try { const v = +localStorage.getItem('yard-skill'); if (v >= 1 && v <= 3) skill = v; if (!kept && localStorage.getItem('yard-map') === 'spinner') map = 'spinner'; } catch (e) {}      // my: the team this screen plays for
   const online = () => Net.role === 'host', localWear = () => { const { hat, face, paint, burst } = Locker.state.wear; return { hat, face, paint, burst }; };
   const arm = u => { u.gun = 'blaster'; u.ammo = Sim.GUNS.blaster.start; }, EVERYTHING = Sim.LADDER.map(l => l.id), present = () => Net.people.filter(q => q.here), deckOf = pid => pid === 'p1' ? deck : Net.deckOf(pid) || Sim.DECK.start, perksOf = pid => pid === 'p1' ? perks : Net.perksOf(pid) || Sim.PICKS;
   const rivals = () => online() && split && game !== 'practice', humans = () => rivals() ? Math.max(1, present().length) : 1, botsNow = () => game === 'practice' ? 0 : Math.min(bots, 4 - humans());      // how many teams are people, and how many the computer runs
@@ -25,7 +25,7 @@ function boot(saved) {
   const seat = (g, pid, name, team = seatFor(g, pid)) => { if (!g.players[pid]) { const alone = !present().some(q => q.pid !== pid && Sim.me(g, q.pid)?.team === team); Sim.join(g, pid, team); if (g.picks) g.picks[pid] = Sim.checkPicks(perksOf(pid)); if (rivals() && alone) Sim.crewPad(g, team).deck = ['mate', ...deckOf(pid).filter(i => i !== 'mate')]; if (g.game === 'practice') arm(Sim.me(g, pid)); } const u = Sim.me(g, pid); if (u) u.name = name; };
   const fresh = () => {
     const H = humans(), B = botsNow(), decks = { 1: game === 'practice' ? EVERYTHING : deck }; sides = game === 'practice' ? 1 : Math.max(2, H + B);          // with nobody to play against there is still a second base, empty, for whoever joins
-    const g = Sim.create(Date.now() % 1e6, 'bowl', online() ? 'friends' : mode, game, sides, decks, Array.from({ length: B }, (_, i) => H + 1 + i), { [ME]: perks });
+    const g = Sim.create(Date.now() % 1e6, game === 'practice' ? 'bowl' : map, online() ? 'friends' : mode, game, sides, decks, Array.from({ length: B }, (_, i) => H + 1 + i), { [ME]: perks }); g.skill = skill;
     if (online()) { present().forEach((q, i) => seat(g, q.pid, q.name, rivals() ? i + 1 : 1)); return g; }
     Sim.join(g, ME, 1); if (mode === 'friends') { Sim.join(g, 'p2', 1); Sim.join(g, 'p3', 1); } if (g.game === 'practice') arm(Sim.me(g, ME)); return g;   // offline, the crew brain plays your friends
   };
@@ -51,28 +51,47 @@ function boot(saved) {
   // everything that stands still. Rebuilt only when the number of teams changes.
   /* The flags behind each base. From the ground they are landmarks: tall, large, and always turned towards you, so you can find your
      way home over the rocks. From above they stay short, or they would stand between you and the game. */
-  let flags = [];
+  let flags = [], turntable = null;
+  /* The Spinner's outer ring: its own floor, in the colours of whoever's headquarters stands there, with pale bars across it so that you can see it go. */
+  const GROUND = { 1: 0x7f9cf0, 2: 0xef8577, 3: 0xbd97ee, 4: 0x93cf83 };
+  function ringModel(a, b, y) {
+    const g = new THREE.Group(), pos = [], cols = [], c = new THREE.Color(), seg = 72, at = (r, j) => [Math.sin(j / seg * 6.28318) * r, y + .03, Math.cos(j / seg * 6.28318) * r];
+    for (let j = 0; j < seg; j++) for (const [p, q, k] of [[a, a + .35, 0], [a + .35, a + 4.6, 1], [a + 4.6, b, 2]]) { const m = (j + .5) / seg * 6.28318, x = Math.sin(m), z = Math.cos(m); let t = 0, d = .707; for (const h of w.teams) { const o = Sim.out(h), v = o.x * x + o.z * z; if (v > d) { d = v; t = h; } } c.set(k ? t ? GROUND[t] : 0xd8c3ab : C.ink); if (k) c.offsetHSL(0, 0, (j % 6 === 0 ? .11 : j % 2 ? -.035 : -.01) + (k - 1.5) * .02); const A = at(p, j), B = at(p, j + 1), D = at(q, j), E = at(q, j + 1); for (const v of [A, D, B, B, D, E]) { pos.push(...v); cols.push(c.r, c.g, c.b); } }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3)); geo.computeVertexNormals(); const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true })); m.receiveShadow = true; g.add(m);
+    for (let i = 0; i < 12; i++) { const q = group(g); q.rotation.y = (i + .5) * Math.PI / 6; box(q, C.yellow, 1.1, .14, .34, 0, y + .07, a + .75); } return g;
+  }
+  let ringWas = '', ringDust = 0;
+  function drawRing(dt) {
+    const chip = $('ring-now'); if (!w.ring || !turntable) { chip.hidden = true; return; }
+    const a = Sim.ringAngle(w), left = w.ring.at - w.t, on = Sim.spinning(w), pace = Math.abs(Sim.ringPace(w)); turntable.rotation.y = a;
+    for (const k of rackAt) { const q = Sim.ringSpot(w, k.t); k.g.position.set(q.x, G(q.x, q.z), q.z); k.g.rotation.y = a; }
+    const say_ = on ? 'Ring spinning!' : left <= 10 ? `Ring spins in ${Math.ceil(left)}` : ''; chip.hidden = !say_ || picking; if (say_ !== ringWas) { chip.textContent = ringWas = say_; chip.classList.toggle('now', on || left <= 3); if (!on && left <= 3 && left > 0 && !picking) tick_(); }
+    if (on && (ringDust += dt * pace * 26) > 1) { ringDust %= 1; const q = Math.random() * 6.28, r = Math.random() < .6 ? Sim.mapOf(w).ring + .2 : Sim.mapOf(w).size; puff(Math.sin(q) * r, .3, Math.cos(q) * r, C.white, 2, 4); }
+    if (on && !picking && Math.abs(w.t - rumbleAt) > .28) { rumbleAt = w.t; if (!muted && ac && ac.state === 'running') { hiss(180 + pace * 160, .4, .1 + pace * .07); } }
+    const b = Sim.body(w, ME); if (on && b && !watching && !picking && Sim.onRing(w, b) && b.y < .8 && pace > .8) shake(.07);
+  }
+  let rumbleAt = -9; const tick_ = () => { if (!muted && ac && ac.state === 'running') tone(880, 880, .09, .1, 'square'); };
   function drawFlags(dt) {
     const tallOnes = view === 'cockpit'; for (const f of flags) {
       f.h += ((tallOnes ? 14 : 4.4) - f.h) * Math.min(1, dt * 8); const k = 1 + (f.h - 4.4) / 9.6 * 2.2; f.pole.scale.set(.22 * (1 + (k - 1) * .5), f.h, .22 * (1 + (k - 1) * .5)); f.pole.position.y = f.h / 2; f.cloth.scale.setScalar(k); f.cloth.position.y = f.h - .7 * k;
       f.cloth.rotation.y = tallOnes ? Math.atan2(cam.position.x - f.x, cam.position.z - f.z) + (calm ? 0 : Math.sin(w.t * 1.8 + f.x) * .22) : 0; }
   }
   function buildStage() {
-   if (stageFor === w.teams.length) return; stageFor = w.teams.length; if (stage) scene.remove(stage); stage = group(scene); flags = []; const many = stageFor > 2, side = (x, z) => { let t = 0, d = -2; for (const q of w.teams) { const o = Sim.out(q), k = o.x * x + o.z * z; if (k > d) { d = k; t = q; } } return [t, d]; };
+   const stageKey = w.map + w.teams.length; if (stageFor === stageKey) return; stageFor = stageKey; { const q = w.ring ? 36 : 29; Object.assign(sun.shadow.camera, { left: -q, right: q, top: q, bottom: -q }); sun.shadow.camera.updateProjectionMatrix(); } if (stage) scene.remove(stage); stage = group(scene); flags = []; const many = w.teams.length > 2, side = (x, z) => { let t = 0, d = -2; for (const q of w.teams) { const o = Sim.out(q), k = o.x * x + o.z * z; if (k > d) { d = k; t = q; } } return [t, d]; };
   {
-    const size = Sim.mapOf(w).size, rings = [0, 2.4, 4.8, 7, 8.4, 9.8, 11.2, 12.6, 14, 15.4, 17, 19.4, 22, size + .4], seg = 60, pos = [], cols = [], c = new THREE.Color(), n = (i, j) => { const a = Math.sin(i * 127.1 + j * 311.7) * 43758.5; return a - Math.floor(a); };
+    const size = Sim.mapOf(w).size, inner = Sim.mapOf(w).ring, rings = inner ? [0, 2.4, 4.8, 7, 8.2, 9.4, 10.6, 11.8, 13, 14.2, 16, 18.2, inner] : [0, 2.4, 4.8, 7, 8.4, 9.8, 11.2, 12.6, 14, 15.4, 17, 19.4, 22, size + .4], seg = 60, pos = [], cols = [], c = new THREE.Color(), n = (i, j) => { const a = Math.sin(i * 127.1 + j * 311.7) * 43758.5; return a - Math.floor(a); };
     const at = (R, j, h) => { const a = j / seg * Math.PI * 2; return [Math.sin(a) * R, h ?? G(Math.sin(a) * R, Math.cos(a) * R), Math.cos(a) * R]; };
     const tri = (a, b, d, col) => { pos.push(...a, ...b, ...d); for (let k = 0; k < 3; k++) cols.push(col.r, col.g, col.b); };
-    const paint = (R, j, k) => { const q = (j + .5) / seg * Math.PI * 2, z = Math.cos(q) * R, [tt, td] = side(Math.sin(q), Math.cos(q)); c.set(many ? (R < 6 ? 0xf9bd93 : R < 16.5 || td < .72 ? 0xf0946f : { 1: 0xd99a9a, 2: 0xe8745c, 3: 0xc792c4, 4: 0xbfb07c }[tt]) : R < 6 ? 0xf9bd93 : R < 16.5 ? 0xf0946f : z > 12 ? 0xd99a9a : z < -12 ? 0xe8745c : 0xef9a74); return c.offsetHSL(0, 0, (n(k, j) - .5) * .045); };
+    const paint = (R, j, k) => { const q = (j + .5) / seg * Math.PI * 2, z = Math.cos(q) * R, [tt, td] = side(Math.sin(q), Math.cos(q)); if (inner) { c.set(R < 6 ? 0xf9bd93 : R > 13.5 && td > .707 ? GROUND[tt] : 0xf0946f); return c.offsetHSL(0, 0, (n(k, j) - .5) * .045); } c.set(many ? (R < 6 ? 0xf9bd93 : R < 16.5 || td < .72 ? 0xf0946f : { 1: 0xd99a9a, 2: 0xe8745c, 3: 0xc792c4, 4: 0xbfb07c }[tt]) : R < 6 ? 0xf9bd93 : R < 16.5 ? 0xf0946f : z > 12 ? 0xd99a9a : z < -12 ? 0xe8745c : 0xef9a74); return c.offsetHSL(0, 0, (n(k, j) - .5) * .045); };
     for (let k = 0; k < rings.length - 1; k++) for (let j = 0; j < seg; j++) { const a = at(rings[k], j), b = at(rings[k], j + 1), d = at(rings[k + 1], j), e = at(rings[k + 1], j + 1), m = (rings[k] + rings[k + 1]) / 2; if (k) tri(a, d, b, paint(m, j, k)); tri(b, d, e, paint(m, j, k + .5)); }
     const top = G(0, size), rim = [[size + .4, top], [size + .5, top + 1.1], [size + 1.9, top + 1.1], [size + 2.1, top - 1.2], [size - 1, top - 6], [size - 9, top - 13]];
-    for (let k = 0; k < rim.length - 1; k++) for (let j = 0; j < seg; j++) { const [R, h] = rim[k], [Q, g] = rim[k + 1], a = at(R, j, h), b = at(R, j + 1, h), d = at(Q, j, g), e = at(Q, j + 1, g), q = (j + .5) / seg * Math.PI * 2, [tt, td] = side(Math.sin(q), Math.cos(q)), z = many ? td - .707 : td, col = c.set(k < 3 ? (many && z < -.05 ? C.steel : Math.abs(z) < (many ? .05 : .12) ? C.white : TEAM[tt].main) : k === 3 ? C.edge : C.rock); if (k === 0 && Math.abs(z) >= (many ? .05 : .12)) col.offsetHSL(0, 0, -.12); tri(a, d, b, col); tri(b, d, e, col); }
+    for (let k = 0; k < rim.length - 1; k++) for (let j = 0; j < seg; j++) { const [R, h] = rim[k], [Q, g] = rim[k + 1], a = at(R, j, h), b = at(R, j + 1, h), d = at(Q, j, g), e = at(Q, j + 1, g), q = (j + .5) / seg * Math.PI * 2, [tt, td] = side(Math.sin(q), Math.cos(q)), z = many ? td - .707 : td, col = c.set(inner && k < 3 ? (j % 5 ? 0xe9eef5 : C.steel) : k < 3 ? (many && z < -.05 ? C.steel : Math.abs(z) < (many ? .05 : .12) ? C.white : TEAM[tt].main) : k === 3 ? C.edge : C.rock); if (k === 0 && Math.abs(z) >= (many ? .05 : .12)) col.offsetHSL(0, 0, -.12); tri(a, d, b, col); tri(b, d, e, col); }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3)); geo.computeVertexNormals();
-    const dish = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true })); dish.receiveShadow = true; stage.add(dish);
+    const dish = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true })); dish.receiveShadow = true; stage.add(dish); turntable = inner ? ringModel(inner, size + .4, top) : null; if (turntable) stage.add(turntable);
     for (const [x, z, R, h] of Sim.mapOf(w).rocks) { const g = group(stage, x, G(x, z), z);
       if (h < 1.3) { g.rotation.y = Math.atan2(x, z) * 0; box(g, 0xe9eef5, 1.34, h + .9, 1.2, 0, h / 2 - .55, 0); box(g, 0xb9c6da, 1.36, .16, 1.22, 0, h - .08, 0); }   // low and pale: hop over these
       else { g.rotation.y = x * 1.7 + z; box(g, C.rock, R * 1.6, h + 1.5, R * 1.5, 0, h / 2 - .85, 0); box(g, C.rockTop, R * 1.64, .24, R * 1.54, 0, h - .12, 0); box(g, C.rock, R, h * .6 + 1.5, R, R * .55, h * .3 - .75, R * .45); box(g, C.rockTop, R * 1.03, .2, R * 1.03, R * .55, h * .6, R * .45); } }
-    for (const t of w.teams) for (const q of [-1, 1]) { const o = Sim.out(t), x = o.z ? q * 8 : o.x * 24.2, z = o.z ? o.z * 24.2 : q * 8, g = group(stage, x, top + .9, z); const pole = box(g, C.ink, .22, 1, .22), cloth = group(g); box(cloth, TEAM[t].main, 1.9, 1.2, .1, .95, 0, 0); box(cloth, C.white, .5, .5, .12, .95, 0, 0); cloth.children.forEach((m, i) => { m.material = new THREE.MeshBasicMaterial({ color: i ? C.white : TEAM[t].main, fog: false }); });      /* no shading: a flag in shadow still has to say whose it is */ flags.push({ x, z, pole, cloth, h: 4.4, q }); }
+    for (const t of w.teams) for (const q of [-1, 1]) { const o = Sim.out(t), rim_ = size - .2, x = o.z ? q * 8 : o.x * rim_, z = o.z ? o.z * rim_ : q * 8, g = group(stage, x, top + .9, z); const pole = box(g, C.ink, .22, 1, .22), cloth = group(g); box(cloth, TEAM[t].main, 1.9, 1.2, .1, .95, 0, 0); box(cloth, C.white, .5, .5, .12, .95, 0, 0); cloth.children.forEach((m, i) => { m.material = new THREE.MeshBasicMaterial({ color: i ? C.white : TEAM[t].main, fog: false }); });      /* no shading: a flag in shadow still has to say whose it is */ flags.push({ x, z, pole, cloth, h: 4.4, q }); }
   }
   // the pad
   for (const p of w.pads) { const g = group(stage, p.x, G(p.x, p.z), p.z); box(g, C.ink, 3.5, .14, 3.5, 0, .07, 0); box(g, TEAM[p.team].main, 3.1, .18, 3.1, 0, .1, 0);
@@ -175,7 +194,7 @@ function boot(saved) {
   // ropes: from the hook back to whoever fired it, and for a moment after it catches
   const ropes = [], tugs = []; let ropeNext = 0; const ropeMat = new THREE.MeshBasicMaterial({ color: C.ink }), ropeEnd = new THREE.Vector3();
   // from the hands of whoever fired; in first person that is our own gun, low on the right
-  const grip = (id, x, y, z) => view === 'cockpit' && !eye.chase && Sim.body(w, ME).id === id ? ropeFrom.set(.34 * wider(), -.42 * wider(), -1.3).applyMatrix4(cam.matrixWorld) : ropeFrom.set(x, y, z), ropeFrom = new THREE.Vector3();
+  const grip = (id, x, y, z) => view === 'cockpit' && !eye.chase && (watching ? spied : Sim.body(w, ME).id) === id ? ropeFrom.set(.34 * wider(), -.42 * wider(), -1.3).applyMatrix4(cam.matrixWorld) : ropeFrom.set(x, y, z), ropeFrom = new THREE.Vector3();
   function rope(ax, ay, az, bx, by, bz, fat) { let m = ropes[ropeNext++]; if (!m) { m = new THREE.Mesh(unitBox, ropeMat); scene.add(m); ropes.push(m); } m.visible = true; m.position.set((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2); m.lookAt(ropeEnd.set(bx, by, bz)); m.scale.set(fat ? .13 : .07, fat ? .13 : .07, Math.hypot(ax - bx, ay - by, az - bz)); }
   const live = new Map(), tilt = new THREE.Quaternion(), axis = new THREE.Vector3(), hot = new THREE.MeshBasicMaterial({ color: 0xffffff });
   // white flash: borrow every part's paint for a moment, then give it back
@@ -225,7 +244,7 @@ function boot(saved) {
     frameNo++; for (const m of ropes) m.visible = false; ropeNext = 0; for (const t of tugs) if ((t.t -= dt) > 0) { const k = 1 - t.t / .28, a = grip(t.by, t.tx, t.ty, t.tz); rope(a.x, a.y, a.z, t.x + (t.tx - t.x) * k * .7, t.y, t.z + (t.tz - t.z) * k * .7, t.big); } while (tugs.length && tugs[0].t <= 0) tugs.shift();
     const wear = Locker.state.wear, meId = Sim.me(w, ME)?.id, outfits = new Map(Net.role ? Net.people.map(q => [w.players[q.pid], q.pid === ME ? wear : q.wear]) : [[meId, wear]]), look = JSON.stringify([...outfits].map(([i, o]) => [i, o.hat, o.face]));
     if (look !== dressed) { for (const i of [...dressedId, ...outfits.keys()]) { const m = live.get(i); if (m) { scene.remove(m.g); live.delete(i); } } dressed = look; dressedId = [...outfits.keys()]; }     // players wear their own things, whichever character they are right now
-    drawChaos(dt); sync(w.units, u => { const m = ({ tank, mech, jeep, magnet }[u.kind] || crew)(u); const o = outfits.get(u.id); return o && m.hat ? dress(m, TEAM[u.team], o) : m; }, (u, m) => {
+    drawChaos(dt); drawRing(dt); sync(w.units, u => { const m = ({ tank, mech, jeep, magnet }[u.kind] || crew)(u); const o = outfits.get(u.id); return o && m.hat ? dress(m, TEAM[u.team], o) : m; }, (u, m) => {
       m.age += dt; m.g.visible = !u.riding && !(u.safe > w.t && Math.sin(w.t * 26) > .3); m.g.position.set(u.x, u.y, u.z); m.g.rotation.y = u.yaw; const air = u.y > .05 && Math.abs(u.vy) > .5; m.punch = Math.max(0, (m.punch || 0) - dt * 4.5); m.top.rotation.set(0, u.aim - u.yaw, 0);
       const pop = Math.min(1, m.age * 4); m.g.scale.setScalar(u.kind === 'guy' ? 1 : pop + Math.sin(pop * Math.PI) * .35);
       const moving = u.walked !== m.walked && !air, big = u.kind === 'mech', ph = u.walked * (big ? 1.5 : 2.6);
@@ -264,7 +283,7 @@ function boot(saved) {
       if (b.y > .7) { const v = Math.min(14, Math.hypot(b.vx, b.vz)); m.g.rotation.y += dt * 2; m.g.rotation.x += dt * v * .9; } else m.g.rotation.x *= Math.max(0, 1 - dt * 16);
       if (b.hp < 2 && !m.cracked) { m.cracked = true; for (const [x, y, z, a] of [[.1, .1, .61, .6], [-.2, -.15, .61, -.7], [.25, -.3, .61, .9]]) for (let k = 0; k < 4; k++) { const q = group(m.g); q.rotation.y = k * Math.PI / 2; box(q, C.white, .09, .62, .03, x, y, z).rotation.z = a; } } });
     sync(w.targets.filter(t => t.hq), hqModel, (t, m) => {
-      m.g.position.set(t.x, 0, t.z); m.g.rotation.y = Math.atan2(-t.x, -t.z); const left = t.hp / t.max, hit = Math.max(0, .14 - (w.t - (t.hit ?? -9))) * 6; m.flag.rotation.y = Math.sin(w.t * 2.2) * .35;
+      m.g.position.set(t.x, 0, t.z); m.g.rotation.y = Math.atan2(-t.x, -t.z); m.top.rotation.y = 0; const left = t.hp / t.max, hit = Math.max(0, .14 - (w.t - (t.hit ?? -9))) * 6; m.flag.rotation.y = Math.sin(w.t * 2.2) * .35;
       m.top.position.x = Math.sin(w.t * 70) * hit * .1; m.top.rotation.z = (1 - left) * .05; m.cracks.forEach((c, i) => { c.visible = (1 - left) * 15 > i; }); m.fall = Math.min(1, (m.fall || 0) + (t.hp <= 0 ? dt * 1.1 : 0)); m.top.position.y = -m.fall * 5.6; m.top.rotation.x = m.fall * .16;
       if (left < .7 && Math.random() < dt * (1 - left) * 22) { const a = Math.random() * 6.28; puff(t.x + Math.sin(a) * 1.6, 2.5 + Math.random() * 2, t.z + Math.cos(a) * 1.6, left < .35 && Math.random() < .5 ? 0xff8a2a : 0x57505e, 1, 2.2); }
     });
@@ -411,8 +430,9 @@ function boot(saved) {
     burnGeo.setAttribute('position', new THREE.BufferAttribute(burnPos, 3)); burnGeo.setAttribute('color', new THREE.BufferAttribute(burnCol, 4)); burnGeo.setIndex(ix);
     const m = new THREE.Mesh(burnGeo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 })); m.frustumCulled = false; m.renderOrder = 1; scene.add(m); }
   function burn(x, z, R, dark = .62) {
+    if (Sim.onRing(w, { x, z })) return;                      // scorch marks would stay behind when it turns
     const old = burns.findIndex(b => b && Math.hypot(b.x - x, b.z - z) < R * .35 && b.R > R * .8); if (old >= 0) { if (burns[old].n++ > 1) return; }     // the same spot again and again: don't pile them up
-    const n = burnNext++ % BURNS, o = n * PER, edge = Sim.mapOf(w).size + .3, turn = Math.random() * 6.28; burns[n] = { x, z, R, n: 0 };
+    const n = burnNext++ % BURNS, o = n * PER, edge = Sim.mapOf(w).ring || Sim.mapOf(w).size + .3, turn = Math.random() * 6.28; burns[n] = { x, z, R, n: 0 };
     const put = (i, px, pz, a) => { const q = Math.hypot(px, pz); if (q > edge) { px *= edge / q; pz *= edge / q; } burnPos.set([px, G(px, pz) + .07 + Math.max(0, R - 2.4) * .035 + n * .0002, pz], (o + i) * 3); burnCol.set([.16, .07, .08, a], (o + i) * 4); };
 put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOKES * 6.2832, e = (k % 2 ? 1.08 : .8) * (.88 + Math.random() * .24); RINGS.forEach((f, q) => { const c = R * f * (1 + (e - 1) * f); put(1 + q * SPOKES + k, x + Math.sin(a) * c, z + Math.cos(a) * c, dark * [1, .96, .86, .5, 0][q]); }); }
     burnGeo.attributes.position.needsUpdate = burnGeo.attributes.color.needsUpdate = true;
@@ -508,6 +528,9 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
       if (!watching && e.unit === Sim.me(w, ME).id) shake(.5); return;
     }
     if (chaosHear(e)) return;
+    if (e.type === 'spinsoon') { if (!picking) { banner('Ring spins in 3!', w.game === 'hq' ? 'The headquarters are on the move' : w.game === 'gold' ? 'The racks are on the move' : 'Get off it, or hold on', 0); chaosSound('siren'); } return; }
+    if (e.type === 'spin') { if (!picking) { shake(.4); chaosSound('grow'); } return; }
+    if (e.type === 'spun') { if (!picking) { shake(.35); sound('land'); chaosSound('whoosh'); if (!watching) note = [w.t + 3, w.game === 'hq' ? 'Everyone’s headquarters has moved. Find yours!' : w.game === 'gold' ? 'The racks have moved. Find yours!' : 'The ring has stopped.']; } return; }
     if (e.type === 'empty' && e.unit !== Sim.body(w, ME).id) return;
     if (e.type === 'swap') { if (e.pid === ME) { shake(.5); note = [w.t + 3, 'Knocked out! You took over one of your crew.']; star = null; } return; }
     if (e.type === 'crit') { puff(e.x, e.y, e.z, C.yellow, 8, 6); puff(e.x, e.y, e.z, C.red, 6, 5); if (e.by === Sim.body(w, ME).id) { markSound(true); if (!(w.t - critAt < 20)) note = [w.t + 2, 'Weak spot! Double damage from behind.']; critAt = w.t; } return; }
@@ -516,7 +539,7 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     if (e.type === 'hqhit') { if (e.n > 1.4) { puff(e.x, 2.4, e.z, 0xe6ebf3, Math.min(14, 3 + e.n), 6); } if (!(performance.now() - thudAt < 90)) { thudAt = performance.now(); sound('hqhit', Math.min(3, 1 + e.n / 6)); }
       if (e.team === my && !watching && !(w.t - alarmAt < 14)) { alarmAt = w.t; note = [w.t + 3, 'Your HQ is under attack!']; sound('alarm'); } return; }
     if (e.type === 'hqlow') { say(`${TEAMS[e.team]} HQ is down to ${e.left * 100}%`, w.teams.length > 2 ? e.team : 3 - e.team); shake(.25); return; }
-    if (e.type === 'hqdown') { startBig({ x: e.x, z: e.z, r: 9 }); bigSound(); if (e.last || e.team === my) follow = 'map'; if (!e.last) { say(`${TEAMS[e.team]} is out!${e.by ? ` Knocked out by ${TEAMS[e.by]}` : ''}`, e.team); if (e.team === my && !watching) { benched = true; setWatch(true); } else if (!watching) note = [w.t + 3.5, `${TEAMS[e.team]} is out! ${Sim.others(w, my).length} to go.`]; } return; }
+    if (e.type === 'hqdown') { startBig({ x: e.x, z: e.z, r: 9 }); bigSound(); if (e.last || e.team === my) { follow = 'map'; spy = false; } if (!e.last) { say(`${TEAMS[e.team]} is out!${e.by ? ` Knocked out by ${TEAMS[e.by]}` : ''}`, e.team); if (e.team === my && !watching) { benched = true; setWatch(true); } else if (!watching) note = [w.t + 3.5, `${TEAMS[e.team]} is out! ${Sim.others(w, my).length} to go.`]; } return; }
     if (e.type === 'raid') { say(`${e.by} is wrecking ${TEAMS[e.team]}’s stack`, e.from); if (e.team === my && !watching && !(w.t - raidAt < 6)) { raidAt = w.t; note = [w.t + 2.6, `${e.by} is wrecking your stack!`]; sound('stolen'); } return; }
     if (e.type === 'leave') { puff(e.x, e.y + 1.2, e.z, TEAM[e.team].main, 22, 7); puff(e.x, e.y + 1, e.z, C.white, 12, 5); return; }
     if (e.type === 'swept') { const m = live.get(e.unit); if (m) puff(m.g.position.x, m.g.position.y + .6, m.g.position.z, C.rockTop, 10, 5); return; }
@@ -592,9 +615,10 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   const tallOnes = () => (w.fx || []).some(f => f.kind === 'tornado' || f.kind === 'ufo' || f.kind === 'hand' || (f.kind === 'rain' && f.left > 0));        // step back so they fit in the picture
   const cameras = {
     overhead: {
+      zoom: 1, panX: 0, panZ: 0,
       place(b, dt) {
-        const wide = picking || (watching && follow === 'map'), far = wide ? 2.05 * Math.max(1, 1.32 / cam.aspect) : (b.kind === 'mech' || b.big ? 1.45 : 1.2) * (big && big.t < 2.4 ? 1.3 : tallOnes() ? 1.32 : 1) * Math.max(1, 1.05 / Math.sqrt(cam.aspect)); this.far = (this.far || far) + (far - (this.far || far)) * Math.min(1, dt * 3);
-        const lead = mouseSeen && !watching ? 1.6 : 0; if (wide) spot.set(0, 1, picking ? .5 : 1.8); else { const [x, z] = unspin(b.x, b.z); spot.set(x + mouse.x * lead, G(b.x, b.z), cam.aspect > 1.1 ? Math.min(17.5, z - mouse.y * lead) : z - mouse.y * lead + (watching ? 0 : 2.6)); } if (big && big.t < 1.7 && !wide) { const [x, z] = unspin(big.x, big.z); spot.x += (x - spot.x) * .42; spot.z += (z - 3 - spot.z) * .42; } { const [x, z] = spin(spot.x, spot.z); spot.x = x; spot.z = z; }   // look towards the Big One
+        const wide = picking || (watching && follow === 'map'); let far = wide ? 2.05 * Math.max(1, 1.32 / cam.aspect) : (b.kind === 'mech' || b.big ? 1.45 : 1.2) * (big && big.t < 2.4 ? 1.3 : tallOnes() ? 1.32 : 1) * Math.max(1, 1.05 / Math.sqrt(cam.aspect)); if (watching && !picking) far *= this.zoom; this.far = (this.far || far) + (far - (this.far || far)) * Math.min(1, dt * 3);
+        const lead = mouseSeen && !watching ? 1.6 : 0; if (wide) spot.set(picking ? 0 : this.panX, 1, picking ? .5 : 1.8 + this.panZ); else { const [x, z] = unspin(b.x, b.z); spot.set(x + mouse.x * lead, G(b.x, b.z), cam.aspect > 1.1 ? Math.min(Sim.mapOf(w).size - 6.9, z - mouse.y * lead) : z - mouse.y * lead + (watching ? 0 : 2.6)); } if (big && big.t < 1.7 && !wide) { const [x, z] = unspin(big.x, big.z); spot.x += (x - spot.x) * .42; spot.z += (z - 3 - spot.z) * .42; } { const [x, z] = spin(spot.x, spot.z); spot.x = x; spot.z = z; }   // look towards the Big One
         focus.lerp(spot, Math.min(1, dt * (watching ? 3 : 7)));
         const [ox, oz] = spin(0, 15.5 * this.far), [lx, lz] = spin(0, 1); cam.position.set(focus.x + ox, focus.y + 18 * this.far, focus.z + oz); cam.lookAt(focus.x + lx, focus.y + .5, focus.z + lz); },
       aim(b) { ray.setFromCamera(mouse, cam); let h = G(b.x, b.z); for (let i = 0; i < 4; i++) { floor.constant = -(h + 1); if (!ray.ray.intersectPlane(floor, spot)) return [0, 0]; h = G(spot.x, spot.z); } return [spot.x - b.x, spot.z - b.z]; }
@@ -632,18 +656,19 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
         return [s * d, c * d]; }
     }
   };
+  let spy = false, spied = 0, lens = null;                       // watching from inside: whose eyes, and who the camera is on right now
   let view = 'overhead', fps = false;                              // always opens in third person; first person is a choice
   const eye = cameras.cockpit;
   // what you see of yourself: whatever is in your hands, hung on the camera
   scene.add(cam); const mine = group(cam); let mineIs = ''; mine.visible = false;
   function drawMine(b, dt) {
-    mine.visible = view === 'cockpit' && !eye.chase; if (!mine.visible) return; const key = [b.kind, b.gun, b.carry, b.team, Locker.state.wear.paint].join();
+    mine.visible = view === 'cockpit' && !eye.chase; if (!mine.visible) return; const key = [b.kind, b.gun, b.carry, b.team, watching ? '' : Locker.state.wear.paint].join();
     if (key !== mineIs) {
       mineIs = key; mine.clear(); mine.parts = {}; const T = TEAM[b.team], q = mine.parts;
       {
         q.left = group(mine, -.42, -.46, -.75); box(q.left, T.dark, .17, .17, .5, 0, 0, .12); box(q.left, C.face, .18, .18, .16, 0, 0, -.2);
         q.right = group(mine, .36, -.36, -.7); box(q.right, T.dark, .17, .17, .5, 0, -.1, .2); box(q.right, C.face, .18, .18, .16, 0, -.1, -.1);
-        if (b.gun) { const g = gunModel(b.gun, Locker.state.wear.paint); g.rotation.y = Math.PI; g.scale.multiplyScalar(.52); g.position.set(0, .04, -.22); q.right.add(g); q.flash = new THREE.Mesh(unitBox, glow); q.flash.position.set(0, .06, -.74); q.right.add(q.flash); }        // a small muzzle flash of our own, that never hides the sights
+        if (b.gun) { const g = gunModel(b.gun, watching ? null : Locker.state.wear.paint); g.rotation.y = Math.PI; g.scale.multiplyScalar(.52); g.position.set(0, .04, -.22); q.right.add(g); q.flash = new THREE.Mesh(unitBox, glow); q.flash.position.set(0, .06, -.74); q.right.add(q.flash); }        // a small muzzle flash of our own, that never hides the sights
         if (b.carry) { q.load = blockModel(b.carry).g || blockModel(b.carry); q.load.scale.setScalar(.56); q.load.position.set(0, -.86, -1.3); mine.add(q.load); q.left.position.set(-.46, -.72, -1); q.right.position.set(.46, -.62, -1); q.right.children.slice(2).forEach(c => { c.visible = false; }); }
       }
       mine.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
@@ -678,15 +703,16 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   $('view').addEventListener('click', () => { if (fps) grab(); });
   let toldStuck = false, stuckTill = -1;
   function chooseView(b, dt) {
-    const u = Sim.me(w, ME), next = fps && !watching && !picking && !w.over && !Sim.isDead(w, u) ? 'cockpit' : 'overhead';
+    const u = Sim.me(w, ME), next = (watching ? spy && follow !== 'map' && !picking && !w.over && !Sim.isDead(w, b) : fps && !picking && !w.over && !Sim.isDead(w, u)) ? 'cockpit' : 'overhead';
     if (next !== view) { view = next; const inside = view === 'cockpit'; if (inside) { eye.yaw = b.aim; eye.pitch = -.08; eye.rise = null; } else { look = null; } document.body.classList.toggle('fps', inside); eye.chase = null; }
     const chase = view === 'cockpit' && !!Sim.KINDS[b.kind].ride; if (chase !== eye.chase || (chase && eye.was !== b.id)) {      // in or out of a machine
       if (chase) { eye.from.copy(cam.position); eye.ease = eye.chase === null || calm ? 0 : 1; eye.yaw = b.yaw; eye.pitch = -.14; eye.gap = 0; eye.stillFor = 0; } else if (eye.chase) eye.pitch = -.08;
       eye.chase = chase; eye.was = b.id; eye.rise = null; cam.near = view === 'cockpit' && !chase ? .12 : .5; document.body.classList.toggle('chase', chase); size(); showFov(false); }
+    if (watching && view === 'cockpit') { const cut = spied !== b.id; if (cut) { spied = b.id; eye.rise = null; eye.gap = 0; eye.ease = 0; } const to = b.aim ?? b.yaw, d = Math.atan2(Math.sin(to - eye.yaw), Math.cos(to - eye.yaw)); eye.yaw = cut ? to : eye.yaw + d * Math.min(1, dt * 11); eye.pitch += ((chase ? -.16 : -.1) - eye.pitch) * Math.min(1, dt * 5); eye.stillFor = 0; } else spied = 0;       // looks where they look
     if (locked() && (!fps || watching || picking || w.over)) release();
-    const loose = view === 'cockpit' && !isTouch() && !locked() && menu.hidden && performance.now() - freedAt > 650; $('free').hidden = !(loose && (lockable || w.t < stuckTill)); if (!lockable && !toldStuck && loose) { toldStuck = true; stuckTill = w.t + 7; $('free').innerHTML = 'Your browser won’t hold the mouse here<small>Move to the edge to keep turning, or try Full screen</small>'; }
-    aimCursor(); document.body.classList.toggle('nocursor', view === 'cockpit' && !isTouch() && menu.hidden && !(loose && lockable)); if (!menu.hidden) $('mouse-log').textContent = 'Mouse: ' + mouseLog;
-    if (view === 'cockpit') { if (keys.ArrowLeft) eye.turn(-dt * 2.4, 0); if (keys.ArrowRight) eye.turn(dt * 2.4, 0); if (!lockable && !isTouch() && mouseSeen && menu.hidden) { const e = Math.abs(mouse.x) > .72 ? (Math.abs(mouse.x) - .72) / .28 * Math.sign(mouse.x) : 0; eye.turn(e * dt * 3, 0); } }
+    const loose = view === 'cockpit' && !watching && !isTouch() && !locked() && menu.hidden && performance.now() - freedAt > 650; $('free').hidden = !(loose && !watching && (lockable || w.t < stuckTill)); if (!lockable && !toldStuck && loose) { toldStuck = true; stuckTill = w.t + 7; $('free').innerHTML = 'Your browser won’t hold the mouse here<small>Move to the edge to keep turning, or try Full screen</small>'; }
+    aimCursor(); document.body.classList.toggle('nocursor', view === 'cockpit' && !watching && !isTouch() && menu.hidden && !(loose && lockable)); if (!menu.hidden) $('mouse-log').textContent = 'Mouse: ' + mouseLog;
+    if (view === 'cockpit' && !watching) { if (keys.ArrowLeft) eye.turn(-dt * 2.4, 0); if (keys.ArrowRight) eye.turn(dt * 2.4, 0); if (!lockable && !isTouch() && mouseSeen && menu.hidden) { const e = Math.abs(mouse.x) > .72 ? (Math.abs(mouse.x) - .72) / .28 * Math.sign(mouse.x) : 0; eye.turn(e * dt * 3, 0); } }
     const t = $('tView'), v = $('fpv'), say = fps ? 'Third person' : 'First person'; if (v.textContent !== say) v.textContent = t.textContent = say;
     const away = view === 'cockpit' && !Sim.padNear(w, u, 7); document.body.classList.toggle('nopanel', away);
   }
@@ -700,9 +726,9 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   addEventListener('keyup', e => { keys[e.code] = false; });
   addEventListener('blur', () => { for (const k in keys) keys[k] = false; firing = held.mouse = held.thumb = false; });
   let look = null;                                              // the finger that is looking around
-  const point = e => { if (view === 'cockpit' && mouseSeen && (locked() || !lockable) && menu.hidden) eye.turn((locked() ? e.movementX : e.clientX - lastX) * .0024, (locked() ? e.movementY : e.clientY - lastY) * .0024); lastX = e.clientX; lastY = e.clientY; mouse.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2); mouseSeen = true; };
+  const point = e => { if (view === 'cockpit' && !watching && mouseSeen && (locked() || !lockable) && menu.hidden) eye.turn((locked() ? e.movementX : e.clientX - lastX) * .0024, (locked() ? e.movementY : e.clientY - lastY) * .0024); lastX = e.clientX; lastY = e.clientY; mouse.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2); mouseSeen = true; };
   addEventListener('pointermove', e => { if (e.pointerType !== 'touch') point(e); else if (look?.id === e.pointerId) { eye.turn((e.clientX - look.x) * .0062, (e.clientY - look.y) * .005); look.x = e.clientX; look.y = e.clientY; } else if (stick?.id === e.pointerId) { let x = (e.clientX - stick.x) / 45, y = (e.clientY - stick.y) / 45; const d = Math.max(1, Math.hypot(x, y)); stick.mx = x / d; stick.mz = y / d; $('stick').style.setProperty('--x', stick.mx * 32 + 'px'); $('stick').style.setProperty('--y', stick.mz * 32 + 'px'); } });
-  cv.addEventListener('pointerdown', e => { cv.focus(); wake(); if (picking) return; started = true; if (watching) return pick(e.clientX, e.clientY); if (view === 'cockpit' && e.pointerType === 'touch' && e.clientX > innerWidth * .45) { touchOn(); look = { id: e.pointerId, x: e.clientX, y: e.clientY }; return; } if (view === 'cockpit' && e.pointerType !== 'touch' && !locked() && lockable && !isTouch()) return; if (e.pointerType === 'touch') { touchOn(); stick = { id: e.pointerId, x: e.clientX, y: e.clientY, mx: 0, mz: 0 }; Object.assign($('stick').style, { display: 'block', left: e.clientX + 'px', top: e.clientY + 'px' }); $('stick').style.setProperty('--x', 0); $('stick').style.setProperty('--y', 0); } else { document.body.classList.remove('touch'); point(e); if (e.button === 2) held.mouse = press.hit = true; else firing = press.fire = true; } });
+  cv.addEventListener('pointerdown', e => { cv.focus(); wake(); if (picking) return; started = true; if (watching) return touchView(e); if (view === 'cockpit' && e.pointerType === 'touch' && e.clientX > innerWidth * .45) { touchOn(); look = { id: e.pointerId, x: e.clientX, y: e.clientY }; return; } if (view === 'cockpit' && e.pointerType !== 'touch' && !locked() && lockable && !isTouch()) return; if (e.pointerType === 'touch') { touchOn(); stick = { id: e.pointerId, x: e.clientX, y: e.clientY, mx: 0, mz: 0 }; Object.assign($('stick').style, { display: 'block', left: e.clientX + 'px', top: e.clientY + 'px' }); $('stick').style.setProperty('--x', 0); $('stick').style.setProperty('--y', 0); } else { document.body.classList.remove('touch'); point(e); if (e.button === 2) held.mouse = press.hit = true; else firing = press.fire = true; } });
   addEventListener('mousedown', e => { if (e.target === cv && e.button === 2) held.mouse = true; if (e.target === cv && e.button === 0 && !watching && !(view === 'cockpit' && lockable && !locked())) firing = true; });   // second button while the first is down
   addEventListener('mouseup', e => { if (e.button === 2) held.mouse = false; else firing = false; });
   const lift = e => { if (look?.id === e.pointerId) { look = null; return; } if (stick?.id === e.pointerId) { stick = null; $('stick').style.display = 'none'; } else if (e.pointerType !== 'touch') firing = held.mouse = false; };
@@ -713,7 +739,25 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   $('tHit').onpointerdown = () => { wake(); started = true; held.thumb = press.hit = true; }; for (const k of ['onpointerup', 'onpointercancel', 'onpointerleave']) $('tHit')[k] = () => { held.thumb = false; };
   let thumb = false; $('tFire').onpointerdown = e => { wake(); thumb = press.fire = true; if (view === 'cockpit' && !look) look = { id: e.pointerId, x: e.clientX, y: e.clientY }; };        // keep the thumb on Fire and slide it to aim
   $('fpv').onclick = () => { wake(); setFps(!fps); $('fpv').blur(); }; $('tView').onpointerdown = () => { wake(); touchOn(); setFps(!fps); };
-  addEventListener('keydown', e => { if (e.code === 'KeyV' && !e.repeat && !watching && !picking) setFps(!fps); });
+  addEventListener('keydown', e => { if (e.code === 'KeyV' && !e.repeat && !picking) { if (watching) setSpy(!spy); else setFps(!fps); } });
+  /* Watching: wheel, pinch, + and - or the buttons bring the camera nearer or further. In the whole-map view a drag moves it about.
+     A click or tap that doesn't move still picks somebody to follow. */
+  const over = cameras.overhead, fingers = new Map(); let dragged = 0;
+  function zoomBy(k) { over.zoom = Math.max(.35, Math.min(1.7, over.zoom * k)); keepPan(); $('zIn').disabled = over.zoom <= .351; $('zOut').disabled = over.zoom >= 1.699; }
+  function keepPan() { const m = Sim.mapOf(w).size * Math.max(0, Math.min(1, 1.25 - over.zoom)), d = Math.hypot(over.panX, over.panZ); if (d > m) { over.panX *= m / d; over.panZ *= m / d; } }
+  function touchView(e) { if (e.pointerType === 'touch') touchOn(); if (!fingers.size) dragged = 0; fingers.set(e.pointerId, [e.clientX, e.clientY]); }
+  addEventListener('pointermove', e => {
+    const f = fingers.get(e.pointerId); if (!f || !watching) return; const dx = e.clientX - f[0], dy = e.clientY - f[1], other = [...fingers].find(([id]) => id !== e.pointerId)?.[1];
+    if (other) { const was = Math.hypot(f[0] - other[0], f[1] - other[1]), now = Math.hypot(e.clientX - other[0], e.clientY - other[1]); dragged = 99; if (view !== 'cockpit' && was > 10 && now > 10) zoomBy(was / now); }
+    else { dragged += Math.hypot(dx, dy); if (dragged > 8 && follow === 'map' && view !== 'cockpit') { const k = 31.5 * over.far * Math.tan(19 * Math.PI / 180) * 1.5 / innerHeight; over.panX -= dx * k; over.panZ -= dy * k * 1.25; keepPan(); } }
+    f[0] = e.clientX; f[1] = e.clientY;
+  });
+  for (const k of ['pointerup', 'pointercancel']) addEventListener(k, e => { if (!fingers.delete(e.pointerId) || !watching || fingers.size) return; if (k === 'pointerup' && dragged <= 8 && view !== 'cockpit') pick(e.clientX, e.clientY); });
+  cv.addEventListener('wheel', e => { if (!watching || picking) return; e.preventDefault(); if (view !== 'cockpit') zoomBy(Math.exp(Math.max(-120, Math.min(120, e.deltaY * (e.deltaMode ? 30 : 1))) * .0016)); }, { passive: false });
+  addEventListener('keydown', e => { if (!watching || picking || !menu.hidden || view === 'cockpit') return; if (e.key === '+' || e.key === '=') zoomBy(1 / 1.18); if (e.key === '-' || e.key === '_') zoomBy(1.18); });
+  $('zIn').onclick = () => { zoomBy(1 / 1.3); $('zIn').blur(); }; $('zOut').onclick = () => { zoomBy(1.3); $('zOut').blur(); }; $('wEyes').onclick = () => { wake(); setSpy(!spy); $('wEyes').blur(); };
+  // Through somebody's eyes: whoever the camera is on, or the liveliest one if it was looking at the whole map. It stays with that one until you choose another.
+  function setSpy(on) { spy = on; if (on) { if (typeof follow !== 'number') { follow = 'action'; const s = subject(), id = s && (Sim.person(s) ? s.id : s.driver); if (id) follow = id; } } }
    for (const k of ['onpointerup', 'onpointercancel', 'onpointerleave']) $('tFire')[k] = () => { thumb = false; };
   $('mute').onclick = () => { muted = !muted; wake(); label(); try { localStorage.setItem('yard-mute', muted ? '1' : '0'); } catch (e) {} };
   let benched = false;                                          // our headquarters fell and the match went on without us
@@ -723,11 +767,13 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     document.body.classList.toggle('many', w.teams.length > 2); document.body.classList.toggle('range', w.teams.length === 1); for (const t of [2, 3, 4]) { $('s' + t).hidden = !w.teams.includes(t); $('plan' + t).hidden = !w.teams.includes(t); }
     const room = online() && Net.people.length > 0, H = room && split ? Math.max(1, present().length) : 1, B = Math.min(bots, 4 - H), n = Math.max(2, H + B), here = present();
     $('pick-practice').hidden = B > 0; $('pick-modes').classList.toggle('four', !B); for (const t of [1, 2, 3, 4]) { $('sides-' + t).setAttribute('aria-pressed', B === t - 1); $('sides-' + t).disabled = t - 1 > 4 - H; }
-    $('pick-split').hidden = !room; $('split-no').setAttribute('aria-pressed', !split); $('split-yes').setAttribute('aria-pressed', split);
+    for (const v of ['bowl', 'spinner']) $('map-' + v).setAttribute('aria-pressed', map === v); const ringy = map === 'spinner'; $('pick-skill').hidden = !B; for (const v of [1, 2, 3]) $('skill-' + v).setAttribute('aria-pressed', skill === v); $('pick-split').hidden = !room; $('split-no').setAttribute('aria-pressed', !split); $('split-yes').setAttribute('aria-pressed', split);
     const say = room && split ? here.length > 1 ? here.map((q, i) => `${q.name} is ${TEAMS[i + 1]}`).join(', ') + '.' : 'Everyone gets their own team. You’re Blue, and the first friend to join is Red.' : B ? '' : room ? 'Nobody to fight. Pick “Own teams” to play against each other.' : Net.can() ? 'No computer players: have a wander, or play online to face a friend.' : 'No computer players: just you and the crates.';
     $('pick-note').textContent = say; $('pick-note').hidden = !say;
-    $('say-gold').textContent = `Grab them from the middle and bank ${n > 2 ? 'three' : 'five'}. Steal theirs.`; $('say-hq').textContent = n > 2 ? 'Lose yours and you’re out. The last one standing wins.' : room && split ? 'Knock down theirs before they get yours. Bring explosives.' : 'Red’s is at ten o’clock, yours at four. Bring explosives.'; $('say-kills').textContent = n > 2 ? 'Every team for itself. First to ten kills.' : 'First team to ten kills.';
+    $('say-gold').textContent = `Grab them from the middle and bank ${n > 2 ? 'three' : 'five'}. Steal theirs.${ringy ? ' The racks move when the ring spins.' : ''}`; $('say-hq').textContent = ringy ? 'Yours starts behind your pad, then the ring takes it for a ride.' : n > 2 ? 'Lose yours and you’re out. The last one standing wins.' : room && split ? 'Knock down theirs before they get yours. Bring explosives.' : 'Red’s is at ten o’clock, yours at four. Bring explosives.'; $('say-kills').textContent = n > 2 ? 'Every team for itself. First to ten kills.' : 'First team to ten kills.'; if (ringy) $('say-kills').textContent += ' Mind the ring.';
   }
+  for (const v of ['bowl', 'spinner']) $('map-' + v).onclick = () => { wake(); map = v; try { localStorage.setItem('yard-map', v); } catch (e) {} if (game === 'practice') game = 'gold'; restart(); };
+  for (const v of [1, 2, 3]) $('skill-' + v).onclick = () => { wake(); skill = v; try { localStorage.setItem('yard-skill', v); } catch (e) {} restart(); };
   for (const v of [false, true]) $(v ? 'split-yes' : 'split-no').onclick = () => { wake(); split = v; if (game === 'practice') game = 'gold'; restart(); Net.update(); };
   $('pick-practice').onclick = () => { wake(); game = 'practice'; restart(); choose(false); if (fps) grab(); };
   for (const t of [1, 2, 3, 4]) $('sides-' + t).onclick = () => { wake(); bots = t - 1; if (game === 'practice') game = 'gold'; restart(); };
@@ -738,21 +784,29 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
 
   /* ---------- dev menu: ~ on a keyboard, or tap the score ---------- */
   let watching = !!saved?.watching, follow = saved?.follow || 'action', speed = 1, thoughts = false, star = null, starAt = -9; const cheats = { god: false, ammo: false };
+  let dropFoe = false; const foeTeam = () => Sim.others(w, my)[0] || my, dropTeam = () => dropFoe ? foeTeam() : my, shutMenu = () => { toggleMenu(false); if (fps) grab(); };
   const menu = $('dev'), opts = {
     mode: [['watch', 'Watch the match', () => watching, () => setWatch(true)], ['join', 'Join the game', () => !watching, () => setWatch(false)]],
     game: [['gold', 'Golden crates', () => game === 'gold', () => { game = 'gold'; restart(); }], ['hq', 'Destroy the HQ', () => game === 'hq', () => { game = 'hq'; restart(); }], ['kills', 'First to 10 kills', () => game === 'kills', () => { game = 'kills'; restart(); }], ['practice', 'Shooting range', () => game === 'practice', () => { game = 'practice'; restart(); }]],
     rules: [['solo', 'Solo: start with one, build your crew', () => mode === 'solo', () => { mode = 'solo'; restart(); }], ['friends', 'Friends: 3 a side, back in 3 s', () => mode === 'friends', () => { mode = 'friends'; restart(); }]],
     sides: [1, 2, 3, 4].map(n => ['n' + n, ['None', '1 team', '2 teams', '3 teams'][n - 1], () => bots === n - 1, () => { bots = n - 1; if (game === 'practice') game = 'gold'; restart(); }]),
-    camera: [['action', 'Follow the action', () => follow === 'action', () => { follow = 'action'; }], ['map', 'Whole bowl', () => follow === 'map', () => { follow = 'map'; }], ['next', 'Next character', () => typeof follow === 'number', () => hop(1)]],
+    map: [['bowl', 'The Bowl'], ['spinner', 'The Spinner']].map(([id, text]) => ['m-' + id, text, () => w.map === 'spinner' === (id === 'spinner') && game !== 'practice', () => { $('map-' + id).click(); }]),
+    skill: [1, 2, 3].map(n => ['lv' + n, ['Easy', 'Normal', 'Hard'][n - 1], () => (w.skill || 3) === n, () => { skill = w.skill = n; try { localStorage.setItem('yard-skill', n); } catch (e) {} showSides(); }]),
+    score: [['p-me', '+1 for us', null, () => Sim.cheat(w, ME, 'point', 0, my)], ['p-foe', '+1 for them', null, () => Sim.cheat(w, ME, 'point', 0, foeTeam())], ['win', 'We win', null, () => { Sim.cheat(w, ME, 'win', 0, my); shutMenu(); }], ['lose', 'They win', null, () => { Sim.cheat(w, ME, 'win', 0, foeTeam()); shutMenu(); }], ['new', 'New match', null, () => restart()]],
+    ring: [['r-spin', 'Spin it now', null, () => { Sim.cheat(w, ME, 'ring', 'spin'); shutMenu(); }], ['r-hold', 'Keep it still', () => !!w.ring?.hold, () => Sim.cheat(w, ME, 'ring', 'hold')]],
+    view: [['v-out', 'Third person', () => !(watching ? spy : fps), () => watching ? setSpy(false) : setFps(false)], ['v-in', 'First person', () => watching ? spy : fps, () => { if (watching) setSpy(true); else setFps(true); shutMenu(); }], ['v-mute', 'Sound', () => !muted, () => $('mute').click()]],
+    camera: [['action', 'Follow the action', () => follow === 'action', () => { follow = 'action'; spy = false; }], ['whole', 'Whole map', () => follow === 'map', () => { follow = 'map'; spy = false; }], ['next', 'Next character', () => typeof follow === 'number', () => hop(1)]],
+    side: [['s-me', 'My team', () => !dropFoe, () => { dropFoe = false; }], ['s-foe', 'An enemy team', () => dropFoe, () => { dropFoe = true; }]],
     packs: [['gift', 'Give me a pack', null, () => Locker.gift()], ['all', 'Unlock everything', null, () => Locker.all()], ['again', 'Start my collection over', null, () => Locker.again()]],
-    streaks: [...Sim.STREAKS.map(q => ['k-' + q.id, q.name, null, () => { Sim.cheat(w, ME, 'streak', q.id); toggleMenu(false); if (fps) grab(); }]), ['k-mine', 'Load my three onto R', null, () => { for (const q of [...perks].reverse()) Sim.cheat(w, ME, 'ready', q); }]],
+    streaks: [...Sim.STREAKS.map(q => ['k-' + q.id, q.name, null, () => { Sim.cheat(w, ME, 'streak', q.id, dropTeam()); shutMenu(); }]), ['k-mine', 'Load my three onto R', null, () => { for (const q of [...perks].reverse()) Sim.cheat(w, ME, 'ready', q); }]],
     speed: [0, .5, 1, 2, 4].map(n => ['s' + n, n ? n + '×' : 'Pause', () => speed === n, () => { speed = n; }]),
-    cheats: [['god', 'Can’t be hurt', () => cheats.god, () => { cheats.god = !cheats.god; }], ['ammo', 'Endless ammo', () => cheats.ammo, () => { cheats.ammo = !cheats.ammo; }], ['think', 'Show AI plans', () => thoughts, () => { thoughts = !thoughts; }]],
+    cheats: [['god', 'Can’t be hurt', () => cheats.god, () => { cheats.god = !cheats.god; }], ['ammo', 'Endless ammo', () => cheats.ammo, () => { cheats.ammo = !cheats.ammo; }], ['heal', 'Heal me', null, () => Sim.cheat(w, ME, 'heal')], ['out', 'Knock me out', null, () => { Sim.cheat(w, ME, 'out'); shutMenu(); }], ['wipe', 'Knock out all enemies', null, () => Sim.cheat(w, ME, 'wipe')], ['think', 'Show AI plans', () => thoughts, () => { thoughts = !thoughts; }]],
     gun: Object.keys(Sim.GUNS).filter(g => !/cannon|mechgun|jeepgun|magnetgun/.test(g)).map(g => ['g-' + g, (g.endsWith('_x') ? 'Adv. ' : '') + ({ rocket: 'rockets', grenade: 'nades', nuke: 'Big One' }[base(g)] || base(g)), () => Sim.me(w, ME)?.gun === g, () => Sim.cheat(w, ME, 'gun', g)]),
-    drop: [['tank', 'Tank', null, () => Sim.cheat(w, ME, 'machine', 'tank')], ['mech', 'Mech', null, () => Sim.cheat(w, ME, 'machine', 'mech')], ['jeep', 'Jeep', null, () => Sim.cheat(w, ME, 'machine', 'jeep')], ['magnet', 'Magnet truck', null, () => Sim.cheat(w, ME, 'machine', 'magnet')], ['crate', 'Red crate', null, () => Sim.cheat(w, ME, 'crate')], ['etank', 'Empty red tank', null, () => { Sim.cheat(w, ME, 'machine', 'tank', 2); }], ['med', 'Medipack', null, () => Sim.cheat(w, ME, 'med')], ['gcrate', 'Golden crate', null, () => Sim.cheat(w, ME, 'gold')], ['wipe', 'Knock out all enemies', null, () => Sim.cheat(w, ME, 'wipe')], ['new', 'New match', null, () => restart()]]
+    drop: [['mate', 'Mate', null, () => Sim.cheat(w, ME, 'mate', 0, dropTeam())], ...[['tank', 'Tank'], ['mech', 'Mech'], ['jeep', 'Jeep'], ['magnet', 'Magnet truck']].map(([id, text]) => [id, text, null, () => Sim.cheat(w, ME, 'machine', id, dropTeam())]), ['plain', 'Six crates', null, () => Sim.cheat(w, ME, 'crates')], ['crate', 'Red crate', null, () => Sim.cheat(w, ME, 'crate')], ['gcrate', 'Golden crate', null, () => Sim.cheat(w, ME, 'gold')], ['med', 'Medipack', null, () => Sim.cheat(w, ME, 'med')], ['abox', 'Ammo box', null, () => Sim.cheat(w, ME, 'ammo')]],
+    pads: [[4, 'Stack 4'], [8, 'Fill it'], [0, 'Clear it']].map(([n, text]) => ['pad' + n, text, null, () => Sim.cheat(w, ME, 'pad', n, dropTeam())])
   };
   for (const k in opts) { const box = $('dev-' + k); for (const [id, text, , act] of opts[k]) { const b = document.createElement('button'); b.id = 'dev-' + id; b.textContent = text; b.onclick = () => { wake(); act(); b.blur(); showMenu(); }; box.append(b); } }
-  function showMenu() { for (const k in opts) for (const [id, , on] of opts[k]) if (on) $('dev-' + id).setAttribute('aria-pressed', !!on()); $('dev-only').hidden = watching; }
+  function showMenu() { for (const k in opts) for (const [id, , on] of opts[k]) if (on) $('dev-' + id).setAttribute('aria-pressed', !!on()); $('dev-only').hidden = watching; $('dev-ringbox').hidden = !w.ring; }
   function toggleMenu(on = menu.hidden) { if (on) release(); menu.hidden = !on; if (on) showMenu(); }
   function setWatch(on) { if (!on && w.out[my] && !w.over && !picking) return; /* no way back in once our HQ is gone */ watching = on; $('wJoin').hidden = !!w.out[my]; started = true; star = null; document.body.classList.toggle('watch', on); if (!on) { for (const k in keys) keys[k] = false; firing = thumb = false; } }
   $('score').onclick = () => { if (Net.role !== 'guest') toggleMenu(); }; $('dev-close').onclick = () => { toggleMenu(false); if (fps) grab(); };
@@ -763,11 +817,11 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   // who the camera is on while watching: the one you picked, or whoever is closest to a fight
   // Everyone you can watch, in order: blue, red, then the two wide views.
   const seats = () => [...w.teams.flatMap(t => w.units.filter(u => Sim.person(u) && u.team === t).map(u => u.id)), 'action', 'map'];
-  function hop(step) { const l = seats(), i = l.indexOf(typeof follow === 'number' && !l.includes(follow) ? 'action' : follow); follow = l[(i + step + l.length) % l.length]; }
+  function hop(step) { const l = spy ? seats().filter(q => typeof q === 'number') : seats(); if (!l.length) return; const i = l.indexOf(typeof follow === 'number' && !l.includes(follow) ? 'action' : follow); follow = l[(i + step + l.length) % l.length]; }
   function pick(x, y) {                                        // click or tap somebody to follow them
     let best = null, d = 70; for (const u of w.units) if (Sim.person(u)) { spot.set(u.x, G(u.x, u.z) + u.y + 1.4, u.z).project(cam); const q = Math.hypot((spot.x + 1) / 2 * innerWidth - x, (1 - spot.y) / 2 * innerHeight - y); if (q < d) { d = q; best = u.id; } } if (best !== null) follow = best;
   }
-  $('wPrev').onclick = () => hop(-1); $('wNext').onclick = () => hop(1); $('wMap').onclick = () => { follow = follow === 'map' ? 'action' : 'map'; }; $('wJoin').onclick = () => setWatch(false);
+  $('wPrev').onclick = () => hop(-1); $('wNext').onclick = () => hop(1); $('wMap').onclick = () => { const was = follow === 'map' && !spy; follow = was ? 'action' : 'map'; spy = false; over.panX = over.panZ = 0; }; $('wJoin').onclick = () => setWatch(false);
   addEventListener('keydown', e => { if (!watching || !menu.hidden) return; if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'Tab') { e.preventDefault(); hop(e.shiftKey ? -1 : 1); } else if (e.code === 'ArrowLeft' || e.code === 'KeyA') hop(-1); else if (e.code === 'KeyM') $('wMap').click(); });
   let lastTeam = 1;
   function say(text, team) { const el = document.createElement('div'); el.textContent = text; el.className = 'g' + team; $('feed').prepend(el); while ($('feed').children.length > 4) $('feed').lastChild.remove(); setTimeout(() => el.remove(), 6000); }
@@ -864,7 +918,7 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const pic = f => { const i = el('img'); i.alt = ''; i.src = f; return i; };
   const toGo = () => Locker.FULL - Locker.state.earned % Locker.FULL, waiting = () => Locker.packs(Locker.state), full = () => !Locker.missing(Locker.state).length;
-  const packLine = () => full() ? 'You have everything!' : waiting() ? `${waiting()} ${waiting() === 1 ? 'pack' : 'packs'} to open` : `Next pack: a win, or ${toGo()} ${toGo() === 1 ? 'loss' : 'losses'}`;
+  const packLine = () => full() ? 'You have everything!' : waiting() ? `${waiting()} ${waiting() === 1 ? 'pack' : 'packs'} to open` : toGo() === 1 ? 'Play 1 more game to next pack' : '1 more win to next pack';
   const pips = () => { const p = el('p', 'pips'); const n = waiting() || full() ? Locker.FULL : Locker.state.earned % Locker.FULL; for (let i = 0; i < Locker.FULL; i++) p.append(el('i', i < n ? 'on' : '')); return p; };
   function showLocker() {
     const s = Locker.state; $('locker-say').textContent = `${s.own.length} of ${Locker.ALL.length} collected`; $('locker-next').textContent = packLine(); $('locker-pips').replaceChildren(pips()); $('locker-pack').hidden = !waiting(); $('locker-where').textContent = Locker.where === 'account' ? 'Saved privately to your Claude account' : 'Saved in this browser only';
@@ -914,13 +968,13 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   const put = (id, text) => { const e = $(id); if (e.textContent !== text) e.textContent = text; };
   let hpWas = 0;
   function hud(u, b, dead) {
-    const on = view === 'cockpit' && !watching && !dead; $('hud').hidden = !on; $('aim').hidden = on && !!eye.chase && !(Sim.GUNS[b.gun] && b.ammo > 0); if (!on) return;
+    const on = view === 'cockpit' && (watching || !dead); $('hud').hidden = !on; $('aim').hidden = on && !!eye.chase && !(Sim.GUNS[b.gun] && b.ammo > 0); if (!on) return;
     const hp = Math.max(1, Math.ceil(b.hp / b.max * 100)), g = Sim.GUNS[b.gun], busy = !!b.carry; $('hud-hp').classList.toggle('low', hp <= 30); if (hp < hpWas) { $('hud-hp').classList.remove('hit'); void $('hud-hp').offsetWidth; $('hud-hp').classList.add('hit'); } hpWas = hp;
     put('hp-now', String(hp)); $('hp-bar').style.width = hp + '%'; put('hp-what', eye.chase ? thing[b.kind][0].toUpperCase() + thing[b.kind].slice(1) : stars(b).trim() || 'Health');
     const name = busy ? b.carry === 'gold' ? 'Golden crate' : b.carry === 'boom' ? 'Red crate' : 'Crate' : !g ? 'No weapon' : { cannon: 'Cannon', mechgun: 'Mech guns', jeepgun: 'Jeep gun', magnetgun: 'Magnet' }[base(b.gun)] || (n => n[0].toUpperCase() + n.slice(1))(thing[base(b.gun)]);
     put('ammo-what', (g && !busy && b.gun.endsWith('_x') ? 'Advanced ' + (name === 'Big One' ? name : name.toLowerCase()) : name)); put('ammo-now', g && !busy ? String(b.ammo) : '–'); put('ammo-max', g && !busy ? '/ ' + g.max : ''); $('hud-ammo').classList.toggle('low', !!g && !busy && b.ammo <= g.block * .3);
     let shut = false; if (eye.chase && g) { const P = eye.mark(b), E = [b.x, G(b.x, b.z) + b.y + eye.eye(b), b.z], d = P.map((v, i) => v - E[i]), n = Math.hypot(...d) || 1; shut = Sim.scan(w, b.team, E, d.map(v => v / n), .5) < n - 1.6; }       // the camera can see over things the guns can't
-    $('aim').classList.toggle('shut', shut); $('aim').style.backgroundImage = eye.chase && !shut ? sightFor(my) : '';
+    $('aim').classList.toggle('shut', shut); $('aim').style.backgroundImage = eye.chase && !shut ? sightFor(watching ? b.team : my) : '';
   }
   function words() {
     const u = Sim.me(w, ME), dead = Sim.isDead(w, u), pad = Sim.padNear(w, u, 4.6) || Sim.crewPad(w, u.team), n = Sim.count(pad), r = Sim.recipe(pad), t = dead ? null : Sim.useTarget(w, u), T = isTouch(), verb = { place: 'Stack', drop: 'Drop', grab: 'Grab', take: t?.pad?.team === u.team ? 'Take' : 'Swipe', steal: 'Steal', arm: u.gun === t?.gun?.gun ? 'Ammo' : u.gun ? 'Swap' : 'Pick up', enter: t?.unit?.team === u.team ? 'Get in' : 'Hijack', exit: 'Get out' }[t?.what] || 'Grab', E = T ? verb : 'E', body = Sim.body(w, ME), B = T ? 'Build' : 'Q', a = s => (/^Rocket/.test(s) ? 'rocket launcher' : s === 'Nades' ? 'grenade launcher' : s.toLowerCase());
@@ -953,10 +1007,14 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     if (T && $('tUse').textContent !== verb) $('tUse').textContent = verb;
     if (T) { $('tUse').classList.toggle('dim', !t); $('tBuild').classList.toggle('dim', !r || !!u.riding); $('tHit').classList.toggle('dim', !!u.carry); const ft = u.carry ? 'Throw' : 'Fire'; if ($('tFire').textContent !== ft) $('tFire').textContent = ft; $('tJump').classList.toggle('dim', !!Sim.KINDS[body.kind].wheels); }
     if (h !== lastHint) { $('hint').textContent = lastHint = h; $('hint').hidden = !h; }
-    if (watching) { const f = typeof follow === 'number' && w.units.concat(w.dead).find(v => v.id === follow), name = f ? f.name : follow === 'map' ? 'Whole bowl' : 'Following the action'; if ($('wName').textContent !== name) $('wName').textContent = name; $('wName').className = f ? 't' + f.team : ''; $('wMap').textContent = follow === 'map' ? 'Close up' : 'Whole bowl'; }
+    if (watching) { const f = typeof follow === 'number' && w.units.concat(w.dead).find(v => v.id === follow), name = f ? f.name : follow === 'map' ? 'Whole map' : 'Following the action'; if ($('wName').textContent !== name) $('wName').textContent = name; $('wName').className = f ? 't' + f.team : ''; const eyes = spy ? 'Third person' : 'First person'; if ($('wEyes').textContent !== eyes) $('wEyes').textContent = eyes; $('wMap').textContent = follow === 'map' ? 'Close up' : 'Whole map'; }
     const gold = w.game === 'hq' ? Sim.others(w, my).map(t => { const q = Sim.hqOf(w, t); return { x: q.x, z: q.z, team: t, d: Math.hypot(q.x - body.x, q.z - body.z) }; }).sort((a, b) => a.d - b.d)[0] : Sim.goldNow(w), arrow = $('arrow'); let away = false;     // an arrow at the edge when the golden crate is off screen
     if (gold && !w.over && !picking && !(w.game === 'hq' && watching)) { spot.set(gold.x, G(gold.x, gold.z) + 1.5, gold.z).project(cam); if (spot.z > 1) { spot.x *= -9; spot.y = -Math.abs(spot.y) - 2; } const m = Math.max(Math.abs(spot.x), Math.abs(spot.y)); away = m > .96; if (away) { const a = Math.atan2(-spot.y, spot.x), hx = innerWidth / 2 - 44, hy = innerHeight / 2 - 44, k = Math.min(hx / Math.max(.01, Math.abs(Math.cos(a))), hy / Math.max(.01, Math.abs(Math.sin(a)))), low = document.body.classList.contains('watch') ? 80 : 150; arrow.style.transform = `translate(${innerWidth / 2 + Math.cos(a) * k}px,${Math.min(innerHeight - low, Math.max(84, innerHeight / 2 + Math.sin(a) * k))}px) rotate(${a}rad)`; arrow.className = gold.team ? 't' + gold.team : ''; } }
     arrow.hidden = !away;
+    // On the Spinner home moves about, so a little house at the edge of the screen says which way it went: your headquarters, or your rack when you have a golden crate to bank.
+    { const el = $('homeward'), on = w.ring && !w.over && !picking && !watching && !dead && (w.game === 'hq' ? !w.out[my] : w.game === 'gold' && u.carry === 'gold'); let show = false;
+      if (on) { const q = Sim.ringSpot(w, my); spot.set(q.x, G(q.x, q.z) + 1.5, q.z).project(cam); if (spot.z > 1) { spot.x *= -9; spot.y = -Math.abs(spot.y) - 2; } if (Math.max(Math.abs(spot.x), Math.abs(spot.y)) > .96) { show = true; const a = Math.atan2(-spot.y * innerHeight, spot.x * innerWidth), hx = innerWidth / 2 - 40, hy = innerHeight / 2 - 44, k = Math.min(hx / Math.max(.01, Math.abs(Math.cos(a))), hy / Math.max(.01, Math.abs(Math.sin(a)))); el.style.transform = `translate(${innerWidth / 2 + Math.cos(a) * k}px,${Math.min(innerHeight - 170, Math.max(140, innerHeight / 2 + Math.sin(a) * k))}px)`; el.className = 't' + my; } }
+      el.hidden = !show; }
     const crew = Sim.crewPad(w, u.team), plan = crew.plan, mates = Sim.crewOf(w, ME);
     const line = plan?.ordered ? `Your order: ${thing[plan.id]}, ${Math.min(Sim.count(crew), Sim.byId(plan.id).n)} of ${Sim.byId(plan.id).n}` : !mates.length ? 'No crew yet: build a Mate' : plan ? `Crew: ${thing[plan.id]}, ${plan.why}` : 'Crew has free will';
     if ($('crew').textContent !== line) $('crew').textContent = line;
@@ -964,12 +1022,12 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     const place = (el, v, h) => { spot.set(v.x, G(v.x, v.z) + v.y + h, v.z).project(cam); if (spot.z > 1) { el.style.transform = 'translate(-900px,0)'; return; } el.style.transform = `translate(${(spot.x + 1) / 2 * innerWidth}px,${(1 - spot.y) / 2 * innerHeight}px) translate(-50%,-100%)`; };
     const label = (el, text, v) => { if (!el.lastChild) el.innerHTML = '<span></span><i><b></b></i>'; if (el.firstChild.textContent !== text) el.firstChild.textContent = text; el.lastChild.hidden = !v; if (v) el.lastChild.firstChild.style.width = Math.max(0, v.hp / v.max * 100) + '%'; };
     const head = v => v.big ? 7.6 : v.kind === 'mech' ? 5.2 : v.kind === 'tank' ? 3 : v.kind === 'magnet' ? 3.4 : v.kind === 'jeep' ? 2.9 : v.carry ? 4 : 2.7;
-    hud(u, body, dead); streakHud(u, body, dead);
+    hud(u, watching && lens ? lens : body, dead); streakHud(u, body, dead);
     meTag.hidden = view === 'cockpit' || watching || dead || (body.load?.fuse !== undefined && !!body.carry);
     if (!meTag.hidden) { label(meTag, (gun && !body.carry && !(body.gun === 'nuke' && !body.ammo) ? one(body.ammo, rounds[base(body.gun)]) : 'You') + stars(body), body); meTag.classList.toggle('low', !!gun && body.ammo <= gun.block * .3 && !body.carry); place(meTag, body, head(body)); }
     for (const t of w.targets) if (t.hq) { let el = hqTags[t.team]; if (!el) { el = hqTags[t.team] = document.createElement('div'); el.className = 'tag hq t' + t.team; $('tags').append(el); } el.hidden = t.hp <= 0; label(el, TEAMS[t.team] + ' HQ', t); place(el, { x: t.x, z: t.z, y: 0 }, 8); }
     for (const k in hqTags) if (w.game !== 'hq' || !w.teams.includes(+k)) hqTags[k].hidden = true;
-    const shown = w.units.filter(v => v !== body && (Sim.person(v) ? !v.riding : true) && (view !== 'cockpit' || (v.team === body.team ? true : Sim.sees(w, body, v))));       // from inside, no names through rock
+    const inside = view === 'cockpit' && watching && lens ? lens : body, shown = w.units.filter(v => v !== (watching && view !== 'cockpit' ? null : inside) && (Sim.person(v) ? !v.riding : true) && (view !== 'cockpit' || (v.team === inside.team ? true : Sim.sees(w, inside, v))));       // from inside, no names through rock
     for (const m of shown) {                                   // name and health over everybody's head
       let el = tags.get(m.id); if (!el) { el = document.createElement('div'); $('tags').append(el); tags.set(m.id, el); }
       const who = Sim.person(m) ? m : w.units.find(v => v.id === m.driver), st = stars(m), cls = 'tag t' + m.team + (st ? ' hot' : ''); if (el.className !== cls) el.className = cls;
@@ -1015,7 +1073,7 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     const dt = Math.min(.1, (now - last) / 1000 || TICK); last = now;
     if (Net.role === 'guest') { freeze = 0; const g = Net.frame(dt, readInput, hear); if (g) w = g; } else advance(dt);
     owed = Math.min(owed, TICK * 2); hurtGlow = Math.max(0, hurtGlow - dt * 1.8); $('hurt').style.opacity = watching ? 0 : Math.max(hurtGlow * .8, Sim.me(w, ME).hp < 7 && !Sim.isDead(w, Sim.me(w, ME)) ? .45 : 0);
-    faceHome(); const b = subject(); chooseView(b, dt); cameras[view].place(b, dt);
+    faceHome(); const b = lens = subject(); chooseView(b, dt); cameras[view].place(b, dt);
     drawWorld(dt); drawFlags(dt); drawMine(b, dt); if (view === 'cockpit' && !eye.chase) { const m = live.get(b.id); if (m) m.g.visible = false; } drawAim(b, dt); drawTicking(); drawHits(dt); drawBig(dt); drawReds(dt); drawDust(dt * (slow() < 1 ? .45 : 1)); words();
     sun.position.set(focus.x * .4 - 14, 36, focus.z * .4 + 12); sun.target.position.set(focus.x * .4, 2, focus.z * .4);
     shakeAmt = Math.max(0, shakeAmt - dt * 1.6); const s = shakeAmt * shakeAmt * (view === 'cockpit' ? .5 : 2.2); cam.position.x += Math.sin(now * .09) * s; cam.position.y += Math.sin(now * .113) * s;

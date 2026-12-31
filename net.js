@@ -2,7 +2,7 @@
    No drawing in here and no match rules. If there is ever a real server, it takes over the host's half and the rest stays.
    Two lines to each guest: a dependable one (who is here, what happened) and a quick one (controls, the state of the match) where a lost packet is simply replaced by the next. */
 const Net = (() => {
-  const PROTO = 3, MOST = 4, LETTERS = 'ABCDEFGHJKLMNPRSTUVWXYZ', PREFIX = 'blockyard-room-', EVERY = 3, DELAY = .1, TICK = 1 / 60;
+  const PROTO = 4, MOST = 4, LETTERS = 'ABCDEFGHJKLMNPRSTUVWXYZ', PREFIX = 'blockyard-room-', EVERY = 3, DELAY = .1, TICK = 1 / 60;
   let role = null, peer = null, code = '', me = 'p1', people = [], cb = {}, match = 0, playing = false, hostName = '';
   const tell = (k, ...a) => cb[k]?.(...a);
   const num = (v, m) => Number.isFinite(v) ? Math.max(-m, Math.min(m, v)) : 0;
@@ -123,7 +123,7 @@ const Net = (() => {
   // Two moments a twentieth of a second apart, and everything drawn on its way from one to the other.
   function between(a, b, k) {
     for (const l of LISTS) { const A = new Map((a.w[l] || []).map(o => [o.id, o])), B = new Map((b.w[l] || []).map(o => [o.id, o])); for (const o of world[l] || []) { const p = A.get(o.id), q = B.get(o.id); if (!p || !q || !Number.isFinite(q.x) || Math.hypot(q.x - p.x, q.z - p.z) > (l === 'shots' ? 9 : 4)) continue; o.x = p.x + (q.x - p.x) * k; o.z = p.z + (q.z - p.z) * k; if (Number.isFinite(q.y) && Number.isFinite(p.y)) o.y = p.y + (q.y - p.y) * k; if (Number.isFinite(q.yaw)) { o.yaw = turn(p.yaw, q.yaw, k); o.aim = turn(p.aim, q.aim, k); } if (q.walked !== undefined) o.walked = p.walked + (q.walked - p.walked) * k; } }
-    world.t = a.w.t + (b.w.t - a.w.t) * k;
+    world.t = a.w.t + (b.w.t - a.w.t) * k; if (world.ring) Sim.placeRing(world);
   }
   const MOVES = ['x', 'y', 'z', 'yaw', 'vy', 'kx', 'kz', 'stun', 'walked', 'jumpAt'];
   // Our own character can't wait for the round trip: see mine() below.
