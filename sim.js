@@ -82,8 +82,8 @@ const Sim = (() => {
     hook_x: { every: .8, speed: 30, dmg: 2, hook: 2.4, spread: 0, range: 16, lock: 11, start: 18, block: 8, max: 32, crate: 0 },              // everything near where it lands
     jeepgun: { every: .14, speed: 30, dmg: 1.4, spread: .07, range: 12, lock: 9, start: 60, block: 25, max: 120, crate: .4 },
     jeepgun_x: { every: .11, speed: 32, dmg: 1.9, spread: .06, range: 13, lock: 9.5, start: 90, block: 35, max: 170, crate: .6 },
-    magnetgun: { every: .95, speed: 24, dmg: 1.5, hook: 2.6, spread: 0, range: 14, lock: 10, start: 24, block: 10, max: 48, crate: 0 },
-    magnetgun_x: { every: .7, speed: 27, dmg: 2.5, hook: 3.6, spread: 0, range: 17, lock: 12, start: 34, block: 14, max: 60, crate: 0 }
+    magnetgun: { every: .95, speed: 26, dmg: 1, hook: 2.8, tow: 4, spread: 0, range: 16, lock: 12, start: 24, block: 10, max: 48, crate: 0 },
+    magnetgun_x: { every: .7, speed: 29, dmg: 1.5, hook: 3.8, tow: 6, spread: 0, range: 19, lock: 14, start: 34, block: 14, max: 60, crate: 0 }
   });
   // Aim assist catches a target inside this half-angle of where you face, and lets go outside the wider one.
   const CATCH = Math.PI / 6, HOLD = Math.PI * .28, LET_GO = 1.2;
@@ -92,7 +92,7 @@ const Sim = (() => {
     mate: { hp: 22, r: .5, speed: 6.6, muzzle: [.45, 1, .9] },
     tank: { hp: 55, r: 1.35, speed: 6, muzzle: [0, 1.55, 2.3], gun: 'cannon', ride: true, wheels: true },
     jeep: { hp: 30, r: 1.15, speed: 9.4, muzzle: [0, 1.7, 1.5], gun: 'jeepgun', ride: true, wheels: true, worth: 3 },
-    magnet: { hp: 45, r: 1.35, speed: 6.6, muzzle: [0, 2.1, 2.1], gun: 'magnetgun', ride: true, wheels: true, worth: 3.4 },
+    magnet: { hp: 45, r: 1.35, speed: 6.6, muzzle: [0, 2.1, 2.1], gun: 'magnetgun', ride: true, wheels: true, worth: 1.2 },
     mech: { hp: 100, r: 1.5, speed: 5.4, muzzle: [1.45, 2.9, 1.6], gun: 'mechgun', ride: true }
   };
   const GRAVITY = 26, JUMP = 9.4;                              // clears one block; from a block you can reach a rock
@@ -170,8 +170,8 @@ const Sim = (() => {
   const HQ_AT = { 2: { 1: 4, 2: 10 }, more: { 1: 5, 2: 11, 3: 2, 4: 8 } };        // where on the clock each headquarters stands. With three or four teams, always one hour anticlockwise of its own pad
   // No enemies: a shooting range. [x, z, how far it slides, armoured]. Near ones, far ones, movers, a cluster for explosives.
   const RANGE = [[-4, -5.6, 0], [4.4, -5.6, 0], [-9.5, 1.5, 2], [9.5, -2.5, 2], [0, -14.6, 5], [-13.8, -9.5, 0], [13.6, -7.6, 0], [4.6, -20, 0], [6.4, -21.2, 0], [7, -19.2, 0], [-3, -20.5, 0, 1], [19.5, 3.4, 0, 1], [-19.6, -4, 0], [-19.4, 5, 0], [20.4, -5.6, 0], [-14.6, -14, 2]];
-  function create(seed = 7, map = 'yard', mode = 'solo', game = 'kills', sides = 2, decks = null, bots = null) {     // mode 'friends': players share a team, start together and come back after a knock-out
-    if (map === 'bowl' && sides > 2) map = 'arena'; if (sides === 1) game = 'practice'; const m = MAPS[map], zero = () => ({ 1: 0, 2: 0, 3: 0, 4: 0 }), w = { v: 15, teams: [1, 2, 3, 4].slice(0, m.teams ? sides : 2), out: {}, map, mode, game, goldIn: 22, kills: zero(), aid: zero(), seed, lastId: 0, t: 0, players: {}, units: [], dead: [], blocks: [], shots: [], bombs: [], pickups: [], targets: [], score: zero(), minds: {}, over: null,
+  function create(seed = 7, map = 'yard', mode = 'solo', game = 'kills', sides = 2, decks = null, bots = null, picks = null) {     // mode 'friends': players share a team, start together and come back after a knock-out
+    if (map === 'bowl' && sides > 2) map = 'arena'; if (sides === 1) game = 'practice'; const m = MAPS[map], zero = () => ({ 1: 0, 2: 0, 3: 0, 4: 0 }), w = { v: 16, fx: [], moon: 0, teams: [1, 2, 3, 4].slice(0, m.teams ? sides : 2), out: {}, map, mode, game, goldIn: 22, kills: zero(), aid: zero(), seed, lastId: 0, t: 0, players: {}, units: [], dead: [], blocks: [], shots: [], bombs: [], pickups: [], targets: [], score: zero(), minds: {}, over: null,
       pads: m.pads.filter(p => !m.teams || p.team <= sides).map(p => ({ ...p, cells: Array(8).fill(null), info: Array(8).fill(null), plan: null, touch: -99 })), smashed: 0, goal: game === 'gold' ? (sides > 2 ? GOLD.many : GOLD.goal) : sides === 1 ? 1e9 : m.goal, won: 0, drop: 0, hotIn: m.teams ? 5 : 0, events: [] };
     m.targets.forEach(([x, z, slide], i) => {
       const big = i % 4 === 3;
@@ -185,6 +185,7 @@ const Sim = (() => {
     if (decks) { let q = (seed * 48271 + 11) % 2147483647; const roll = () => (q = q * 48271 % 2147483647) / 2147483647; for (let i = 0; i < 3; i++) roll(); for (const p of w.pads) p.deck = decks[p.team] ? ['mate', ...decks[p.team].filter(i => i !== 'mate')] : dealDeck(roll); }     // its own dice, so a loadout never changes anything else about a match
     if (m.teams) for (const t of w.teams) w.minds[t] = { greed: rnd(w), nerve: rnd(w), trick: rnd(w), next: 0, stance: 'skirmish', why: '' };   // every match, a different temper
     if (bots) w.bots = bots;                                   // which teams the computer fields. A team that isn't listed stays empty until a player joins it
+    if (picks) { let q = (seed * 69621 + 7) % 2147483647; const roll = () => (q = q * 48271 % 2147483647) / 2147483647; for (let i = 0; i < 3; i++) roll(); w.picks = {}; for (const t of w.teams) w.picks['t' + t] = dealPicks(roll); for (const k in picks) w.picks[k] = checkPicks(picks[k]); }      // killstreaks: 'p1' is a player's own choice, 't2' what team 2's crew use
     w.events = [];
     return w;
   }
@@ -232,7 +233,7 @@ const Sim = (() => {
       if (c.unit) { c.unit.carry = c.unit.load = null; yaw = c.unit.yaw; }
       else if (c.pad) { if (c.pad.info[c.cell] !== c.b) continue; c.pad.cells[c.cell] = c.pad.info[c.cell] = null; if (c.cell < 4 && c.pad.cells[c.cell + 4]) knockOff(w, c.pad, c.cell + 4, 0, 8, 0); }
       else { const i = w.blocks.indexOf(c.b); if (i < 0) continue; w.blocks.splice(i, 1); }
-      const who = c.b.who || {}; boom(w, { by: who.by || 0, team: who.team || 0, any: true, x: c.x, y: c.unit ? 1 : c.y, z: c.z, vx: -Math.sin(yaw), vz: -Math.cos(yaw), blast: HOT.blast, dmg: HOT.dmg, crate: true });
+      const who = c.b.who || {}; boom(w, { by: who.by || 0, team: who.team || 0, any: true, ...(who.k ? { k: true, gun: who.gun } : {}), x: c.x, y: c.unit ? 1 : c.y, z: c.z, vx: -Math.sin(yaw), vz: -Math.cos(yaw), blast: HOT.blast, dmg: HOT.dmg, crate: true });
     }
   }
   // How badly a team needs a hand: kills behind, plus being outnumbered. Some crates then land by its pad instead of in the middle.
@@ -313,7 +314,7 @@ const Sim = (() => {
   }
   function goldRules(w, dt) {
     if (w.game !== 'gold' || w.over) return;
-    for (const u of [...w.units]) if (u.carry === 'gold') { const q = rackOf(w, u.team); if (Math.hypot(u.x - q.x, u.z - q.z) < GOLD.reach) { u.carry = u.load = null; u.golds = (u.golds || 0) + 1; bank(w, u.team, u); } }
+    for (const u of [...w.units]) if (u.carry === 'gold') { const q = rackOf(w, u.team); if (Math.hypot(u.x - q.x, u.z - q.z) < GOLD.reach) { u.carry = u.load = null; u.golds = (u.golds || 0) + 1; bank(w, u.team, u); scoreStreak(w, u); } }
     for (const b of [...w.blocks]) if (b.type === 'gold' && b.y < 2.4) for (const t of w.teams) { const q = rackOf(w, t); if (Math.hypot(b.x - q.x, b.z - q.z) < 1.8 && w.blocks.includes(b)) { w.blocks.splice(w.blocks.indexOf(b), 1); const by = unit(w, b.from); bank(w, t, by && by.team === t ? by : null); } }
     if (!goldNow(w) && (w.goldIn -= dt) <= 0) { w.goldIn = GOLD.next; const a = rnd(w) * 6.283, d = rnd(w) * 2.5; addBlock(w, Math.sin(a) * d, Math.cos(a) * d, 17, 'gold'); say(w, 'gold', { x: 0, z: 0 }); }
   }
@@ -395,7 +396,7 @@ const Sim = (() => {
   }
   // Who may take a dropped weapon: empty hands always; an empty gun is swapped for one with ammo in it;
   // the same weapon as yours is stripped for its ammo.
-  const canTake = (u, p) => !u.gun || (p.ammoLeft > 0 && (u.ammo <= 0 || (u.gun === p.gun && u.ammo < GUNS[u.gun].max)));
+  const canTake = (u, p) => u.big ? false : !u.gun || (p.ammoLeft > 0 && (u.ammo <= 0 || (u.gun === p.gun && u.ammo < GUNS[u.gun].max)));
   // Weapon out of their hands and onto the ground, with whatever ammo was left in it.
   function disarm(w, v, sx, sz) {
     const side = rnd(w) < .5 ? 1 : -1, p = { id: id(w), gun: v.gun, ammoLeft: v.ammo, dropped: true, owner: null, x: v.x - sz * 1.6 * side, z: v.z + sx * 1.6 * side, x0: v.x, z0: v.z, age: 0 };
@@ -411,12 +412,12 @@ const Sim = (() => {
   function melee(w, u, dir) {
     if (u.hitCool > 0) return;
     if (u.carry) { u.hitCool = .5; return say(w, 'nope', { hands: true }); }
-    const K = KINDS[u.kind], power = K.ride ? 4 : 1, sx = Math.sin(dir), sz = Math.cos(dir);
+    const K = u.big ? { r: BIG.r + .8, ride: true } : KINDS[u.kind], power = K.ride ? 4 : 1, sx = Math.sin(dir), sz = Math.cos(dir);
     u.hitCool = MELEE.every * (K.ride ? 1.6 : 1); u.swings++; if (u.safe > w.t && foes(w, u.team).some(f => dist(f, u) < 4)) u.safe = 0;
     say(w, 'swing', { unit: u.id, dir, reach: K.r + MELEE.reach });
     const inArc = (o, size) => { const dx = o.x - u.x, dz = o.z - u.z, a = Math.atan2(dx, dz) - dir; return Math.hypot(dx, dz) < K.r + MELEE.reach + size && Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) < MELEE.arc; };
     let knocked = false;
-    for (const v of w.units) if (v !== u && !v.riding && Math.abs(v.y - u.y) < 1.6 && inArc(v, KINDS[v.kind].r - .2)) {
+    for (const v of w.units) if (v !== u && !v.riding && Math.abs(v.y - u.y) < (u.big ? 5 : 1.6) && inArc(v, size(v) - .2)) {
       const heavy = KINDS[v.kind].ride;
       if (v.team === u.team && !heavy) { if (!u.ai) { v.kx = sx * 8; v.kz = sz * 8; knocked = true; say(w, 'thump', { x: v.x, y: v.y + 1.4, z: v.z }); } continue; }       // a friend gets a shove from a player and nothing at all from the crew: no stun, no lost weapon
       if (!heavy || v.kind === 'mech') { v.slaps = w.t - (v.slapAt ?? -9) < MELEE.window ? v.slaps + 1 : 1; v.slapAt = w.t; }
@@ -424,17 +425,20 @@ const Sim = (() => {
       let kx = sx + dx / d * .6, kz = sz + dz / d * .6; const m = Math.hypot(kx, kz) || 1, push = MELEE.slide * (K.ride ? 1.5 : 1) * (heavy ? .22 : 1) * (last ? 1.35 : 1);
       v.kx = kx / m * push; v.kz = kz / m * push;              // sent sliding, grinding to a halt in step()
       if (!heavy) { v.stun = MELEE.stun; v.yaw = Math.atan2(-kx, -kz); v.jumpAt = -1; }
+      if (w.moon > w.t) { v.vy = heavy ? 6 : 9; v.kx *= 1.5; v.kz *= 1.5; }
+      if (u.big) { v.kx = kx / m * (heavy ? 24 : 32); v.kz = kz / m * (heavy ? 24 : 32); v.vy = heavy ? 9 : 14; }          // a giant's slap clears the yard
       say(w, 'slap', { by: u.id, unit: v.id, n: count, heavy: !!heavy, x: v.x - sx * .4, y: v.y + 1.4, z: v.z - sz * .4 });
       if (v.carry) {
         const b = letGo(w, v, v.x + sx * .8, v.y + 1.9, v.z + sz * .8, sx * 9, 7, sz * 9); if (b.type === 'boom') damage(w, 'boom', b, power, b.x, b.y, b.z, { by: u.id, team: u.team });
         say(w, 'knock', { x: v.x, y: v.y + 1.6, z: v.z });
       }
-      if (v.team !== u.team) wound(w, v, MELEE.dmg * power, { by: u.id, team: u.team, gun: 'slap' });
+      if (v.team !== u.team) wound(w, v, MELEE.dmg * power, { by: u.id, team: u.team, gun: u.big ? 'k_giant' : 'slap', k: !!u.big });
       if (last && heavy) { v.slaps = 0; v.stun = STAGGER; say(w, 'stagger', { unit: v.id, x: v.x, y: v.y + 3, z: v.z }); }
       else if (last) { v.slaps = 0; if (v.gun && !isDead(w, v)) disarm(w, v, sx, sz); }
       knocked = true;
     }
     for (const t of w.targets) if (open(t, u) && inArc(t, t.hq ? t.r - .2 : t.big ? .9 : .5)) { hurt(w, t, MELEE.dmg * power, { by: u.id, team: u.team }); say(w, 'thump', { x: t.x, y: 1.2, z: t.z }); }
+    for (const f of w.fx) if ((f.kind === 'mystery' || f.kind === 'chicken') && f.y < u.y + 2 && inArc(f, .7)) { knocked = true; say(w, 'thump', { x: f.x, y: f.y + .7, z: f.z }); if (f.kind === 'mystery') unwrap(w, f, u); else { f.hp -= 2 * power; f.vx = sx * 16; f.vz = sz * 16; f.vy = 9; } }
     for (const g of w.bombs) if (Math.abs(g.y - u.y - .8) < 1.4 && inArc(g, .4)) { g.vx = sx * 15; g.vz = sz * 15; g.vy = 5; g.by = u.id; knocked = true; say(w, 'thump', { x: g.x, y: g.y, z: g.z }); }   // slap it away
     const b = !knocked && nearest(w.blocks.filter(b => b.y < u.y + 2 && inArc(b, .5)), u);
     if (!b) return;
@@ -451,23 +455,24 @@ const Sim = (() => {
     for (const k of mapOf(w).rocks) if (Math.hypot(u.x - k[0], u.z - k[1]) < k[2]) { const top = topOf(w, k, u.x, u.z); if (top <= u.y + .3) tops.push(top); }
     return Math.max(...tops);
   }
+  const floaty = (w, u) => w.moon > w.t && u.y > .1;
   function fall(w, u, dt) {
     const floor = standOn(w, u);
     if (u.y <= floor + .02 && u.vy <= 0) {
       if (w.t - u.jumpAt < .13) { u.jumpAt = -1; u.vy = u.kind === 'mech' ? JUMP * .95 : JUMP; say(w, 'jump', { x: u.x, y: u.y, z: u.z }); }
       else { u.y = floor; u.vy = 0; return; }
     }
-    u.vy -= GRAVITY * dt; u.y += u.vy * dt;
+    u.vy -= GRAVITY * (w.moon > w.t ? MOON : 1) * dt; u.y += u.vy * dt;
     if (u.y <= floor && u.vy <= 0) { say(w, 'land', { x: u.x, y: floor, z: u.z, big: u.kind === 'mech' }); u.y = floor; u.vy = 0; if (u.slam) slam(w, u); }
   }
   /* One player's own movement and nothing else: for a guest in an online match, who can't wait to hear back from the host.
      The same steps as step() takes, minus anything that touches somebody else. */
   function predict(w, u, i, dt) {
-    const ev = w.events, r = KINDS[u.kind].r; w.events = []; const slammed = u.slam; u.slam = false; if (!(u.stun > 0)) { walk(w, u, i.mx, i.mz, dt); if (i.assist) u.aim = turnTo(u.aim, u.yaw, 18 * dt); else u.aim = i.ax || i.az ? Math.atan2(i.ax, i.az) : u.yaw; if (i.jump && !KINDS[u.kind].wheels) u.jumpAt = w.t; } u.stun = Math.max(0, u.stun - dt);
-    if (u.kx || u.kz) { u.x += u.kx * dt; u.z += u.kz * dt; const k = Math.max(0, 1 - MELEE.grip * dt); u.kx *= k; u.kz *= k; if (Math.hypot(u.kx, u.kz) < .4) u.kx = u.kz = 0; }
+    if (u.held) return; const ev = w.events, r = size(u); w.events = []; const slammed = u.slam; u.slam = false; if (!(u.stun > 0)) { walk(w, u, i.mx, i.mz, dt); if (i.assist) u.aim = turnTo(u.aim, u.yaw, 18 * dt); else u.aim = i.ax || i.az ? Math.atan2(i.ax, i.az) : u.yaw; if (i.jump && !KINDS[u.kind].wheels) u.jumpAt = w.t; } u.stun = Math.max(0, u.stun - dt);
+    if (u.kx || u.kz) { u.x += u.kx * dt; u.z += u.kz * dt; const k = Math.max(0, 1 - MELEE.grip * (floaty(w, u) ? .3 : 1) * dt); u.kx *= k; u.kz *= k; if (Math.hypot(u.kx, u.kz) < .4) u.kx = u.kz = 0; }
     for (const k of mapOf(w).rocks) if (u.y < topOf(w, k, u.x, u.z) - .3) pushOut(u, r, k[0], k[1], k[2]);
     for (const p of w.pads) if (u.y < padTop(p) - .3) pushOut(u, r, p.x, p.z, 1.45);
-    for (const v of w.units) if (v !== u && !v.riding && Math.abs(v.y - u.y) < 1.5 && r <= KINDS[v.kind].r) pushOut(u, r, v.x, v.z, KINDS[v.kind].r);
+    for (const v of w.units) if (v !== u && !v.riding && !v.held && Math.abs(v.y - u.y) < 1.5 && r <= size(v)) pushOut(u, r, v.x, v.z, size(v));
     for (const t of w.targets) if (t.hp > 0 && u.y < (t.hq ? 9 : 2)) pushOut(u, r, t.x, t.z, t.hq ? t.r : t.big ? 1 : .6);
     confine(w, u); fall(w, u, dt); u.slam = slammed; w.events = ev;
   }
@@ -501,7 +506,7 @@ const Sim = (() => {
     for (let t = from; t < 45; t += .18) {
       const x = E[0] + l[0] * t, z = E[2] + l[2] * t, y = E[1] + l[1] * t - ground(w, x, z);
       if (y <= 0 || mapOf(w).rocks.some(k => Math.hypot(k[0] - x, k[1] - z) < k[2] && y < topOf(w, k, x, z)) || w.targets.some(q => q.hp > 0 && q.team !== team && y < tallAs(q) && Math.hypot(q.x - x, q.z - z) < wide(q))
-        || w.units.some(v => v.team !== team && !v.riding && y > v.y - .1 && y < v.y + TALL[v.kind] && Math.hypot(v.x - x, v.z - z) < KINDS[v.kind].r + .1) || w.blocks.some(b => Math.abs(b.y - y) < .62 && Math.hypot(b.x - x, b.z - z) < .66)) return t;
+        || w.units.some(v => v.team !== team && !v.riding && y > v.y - .1 && y < v.y + tall(v) && Math.hypot(v.x - x, v.z - z) < size(v) + .1) || w.blocks.some(b => Math.abs(b.y - y) < .62 && Math.hypot(b.x - x, b.z - z) < .66)) return t;
     }
     return 45;
   }
@@ -509,24 +514,32 @@ const Sim = (() => {
     const [eye, right, drop, ahead] = SIGHT[u.kind], n = Math.hypot(...L) || 1, l = L.map(v => v / n), flat = Math.hypot(l[0], l[2]) || 1e-6, sn = l[0] / flat, cs = l[2] / flat, E = [u.x, ground(w, u.x, u.z) + u.y + eye, u.z];
     const far = scan(w, u.team, E, l, .5);
     const f = Math.min(ahead, Math.max(.5, far - .4)), q = right * side, up = [-l[1] * sn, flat, -l[1] * cs], M = [E[0] + l[0] * f - cs * q - up[0] * drop, E[1] + l[1] * f - up[1] * drop, E[2] + l[2] * f + sn * q - up[2] * drop];
-    let d = far > ahead + 1.2 ? [0, 1, 2].map(i => E[i] + l[i] * far - M[i]) : l; const m = Math.hypot(...d); return { at: M, dir: d.map(v => v / m) };
+    let d = far > ahead + 1.2 ? [0, 1, 2].map(i => E[i] + l[i] * far - M[i]) : l; const m = Math.hypot(...d); return { at: M, dir: d.map(v => v / m), far: far >= 45 ? 99 : m };
   }
   const tallAs = t => t.hq ? 7.5 : t.big ? 3.1 : 2.3;
 
   /* The hook. Drags towards whoever fired it: a person off their feet (dropping what they carry), a loose crate, or a crate
-     out of a stack. A bigger hook takes everything around the place it lands. */
+     out of a stack.
+     The magnet truck's (tow) is a tool, not a weapon. It takes every loose crate round the place it lands and sets them down
+     by the truck, pulls stacks apart, and shoves people away from the truck: hardly a scratch, but well out of its way. */
   function yank(w, s, v, crate, pad, cell) {
     const by = unit(w, s.by); if (!by) return; const R = s.hook > 1 ? s.hook : 0;
     const pull = (o, k) => { const x = by.x - o.x, z = by.z - o.z, d = Math.hypot(x, z) || 1; return [x / d, z / d, Math.min(1, d / 9) * k]; };
-    const man = u => { const [x, z, k] = pull(u, 19); if (KINDS[u.kind].ride) return; if (u.carry) { const c = u.carry === 'gold' ? .55 : 1; letGo(w, u, u.x, u.y + 2, u.z, x * 9 * c, 5, z * 9 * c); } u.kx = x * k; u.kz = z * k; u.vy = Math.max(u.vy, 4.5); u.stun = Math.max(u.stun, .35); };
-    const box = b => { const [x, z, k] = pull(b, b.type === 'gold' ? 8 : 15); b.vx = x * k; b.vz = z * k; b.vy = 6.5; };
-    const stack = (p, i) => { const [cx, cz] = colAt(p, i % 4), [x, z, k] = pull({ x: cx, z: cz }, 14), b = knockOff(w, p, i, x * k, 7, z * k); b.off = .5; };
+    const reel = o => { const dx = by.x - o.x + (rnd(w) - .5) * 2.4, dz = by.z - o.z + (rnd(w) - .5) * 2.4, d = Math.hypot(dx, dz) || 1, v = Math.max(0, d - 2.8) / .68; return [dx / d, dz / d, v]; };      // just enough to land beside the truck
+    const man = u => { const [x, z, k] = pull(u, 19), ride = KINDS[u.kind].ride; if (ride && !s.tow) return; if (u.carry) { const c = u.carry === 'gold' ? .55 : 1; letGo(w, u, u.x, u.y + 2, u.z, x * 9 * c, 5, z * 9 * c); }
+      if (s.tow) { const f = ride ? (u.kind === 'mech' ? 4 : 9) : 23; u.kx = -x * f; u.kz = -z * f; if (!ride) { u.vy = Math.max(u.vy, 5.5); u.stun = Math.max(u.stun, .45); } return; }
+      u.kx = x * k; u.kz = z * k; u.vy = Math.max(u.vy, 4.5); u.stun = Math.max(u.stun, .35); };
+    const box = b => { const gold = b.type === 'gold', [x, z, k] = s.tow && !gold ? reel(b) : pull(b, gold ? 8 : 15); b.vx = x * k; b.vz = z * k; b.vy = 6.5; };
+    const stack = (p, i) => { const [cx, cz] = colAt(p, i % 4), at = { x: cx, z: cz }, [x, z, k] = s.tow ? reel(at) : pull(at, 14), b = knockOff(w, p, i, x * k, 7, z * k); b.off = .5; };
+    if (s.hook && !s.tow && !v && !crate && !pad) crate = w.blocks.filter(b => b.y < 1.5 && Math.hypot(b.x - s.x, b.z - s.z) < 1.1)[0];      // let down right on top of one
     if (v) man(v); if (crate && crate.y < 6) box(crate);
     if (pad) stack(pad, cell < 4 && pad.cells[cell + 4] ? cell + 4 : cell);
-    if (R > 2.5) for (const p of w.pads) if (p.team !== by.team && Math.hypot(p.x - s.x, p.z - s.z) < R + 1) for (const i of [4, 5, 6, 7, 0, 1, 2, 3]) if (p.cells[i] && rnd(w) < .6) stack(p, i);     // the magnet truck rakes through a stack, even past a crate lying in front of it
-    if (R) { for (const u of w.units) if (u !== v && u !== by && canHit(s, u) && person(u) && u.safe <= w.t && Math.hypot(u.x - s.x, u.z - s.z) < R) man(u); for (const b of w.blocks) if (b !== crate && b.y < 2 && !b.off && Math.hypot(b.x - s.x, b.z - s.z) < R) box(b); }
+    if (s.tow) for (const p of w.pads) if (p.team !== by.team && Math.hypot(p.x - s.x, p.z - s.z) < R + 1) { let n = s.tow - (p === pad ? 1 : 0); for (const i of [4, 5, 6, 7, 0, 1, 2, 3]) if (p.cells[i] && n-- > 0) stack(p, i); }     // rakes through a stack from the top down
+    if (R) { for (const u of w.units) if (u !== v && u !== by && canHit(s, u) && (person(u) || s.tow) && !u.riding && u.safe <= w.t && Math.hypot(u.x - s.x, u.z - s.z) < R) man(u); for (const b of w.blocks) if (b !== crate && b.y < 2 && !b.off && Math.hypot(b.x - s.x, b.z - s.z) < R) box(b); }
     say(w, 'yank', { by: by.id, x: s.x, y: s.y, z: s.z, tx: by.x, ty: by.y + 1.2, tz: by.z, team: s.team, big: R > 0 });
   }
+  // How long a hook stays out: to where it was aimed, or as far as the cable goes.
+  const cable = (g, d) => ({ hook: g.hook || 0, life: (g.hook ? Math.min(g.range, Math.max(1, d)) : g.range) / g.speed, ...(g.tow ? { tow: g.tow } : {}) });
 
   /* A gun fires from a point, in a direction. It never asks where the direction came from,
      so an overhead mouse, a cockpit view and an AI all use this same call. */
@@ -541,11 +554,11 @@ const Sim = (() => {
     const g = big ? GUNS.rocket : G, x = u.x + s * K.muzzle[2] + c * side, z = u.z + c * K.muzzle[2] - s * side, y = K.muzzle[1] + u.y;
     if (g.lob) lob(w, u, a, x, y, z, g);
     else if (u.sight) {
-      const { at, dir } = barrel(w, u, u.sight, u.kind === 'mech' && u.shots % 2 ? -1 : 1), yaw = Math.atan2(dir[0], dir[2]), tilt = Math.asin(Math.max(-1, Math.min(1, dir[1]))), n = g.pellets || 1;
+      const { at, dir, far } = barrel(w, u, u.sight, u.kind === 'mech' && u.shots % 2 ? -1 : 1), yaw = Math.atan2(dir[0], dir[2]), tilt = Math.asin(Math.max(-1, Math.min(1, dir[1]))), n = g.pellets || 1;
       for (let k = 0; k < n; k++) {
         const spin = k / n * 6.283 + rnd(w), wide = n > 1 ? g.spread * (k ? .35 + rnd(w) * .6 : 0) : (rnd(w) - .5) * 2 * G.spread, e = yaw + Math.sin(spin) * wide, p = tilt + Math.cos(spin) * wide * .7;
         w.shots.push({ id: id(w), team: u.team, by: u.id, any: false, free: true, h: at[1], vh: Math.sin(p) * g.speed, x: at[0], y: at[1] - ground(w, at[0], at[2]), z: at[2], vx: Math.sin(e) * Math.cos(p) * g.speed, vy: 0, vz: Math.cos(e) * Math.cos(p) * g.speed,
-          dmg: g.dmg, blast: g.blast || 0, core: g.core || 0, knock: g.knock || 1, gun: u.gun, crate: g.crate || 0, burn: g.burn || 0, hook: g.hook || 0, life: g.range / g.speed });
+          dmg: g.dmg, blast: g.blast || 0, core: g.core || 0, knock: g.knock || 1, gun: u.gun, crate: g.crate || 0, burn: g.burn || 0, ...cable(g, far) });
       }
       say(w, 'shot', { gun: big ? 'rocket' : u.gun, unit: u.id, x: at[0], y: at[1] - ground(w, at[0], at[2]), z: at[2] }); return;
     }
@@ -553,7 +566,7 @@ const Sim = (() => {
       const on = a - Math.atan2(side, 9);                      // the gun is off to one side: turn it in a touch, so the shot crosses the line of sight at fighting distance
       const e = g.pellets ? on + (n / (g.pellets - 1) - .5) * 2 * g.spread + (rnd(w) - .5) * .06 : on, s = Math.sin(e), c = Math.cos(e);   // a fan for the shotgun
   w.shots.push({ id: id(w), team: u.team, by: u.id, any: false,   // shots pass through friends
-       x, y, z, vx: s * g.speed, vy: -(y - 1) / .9, vz: c * g.speed, dmg: g.dmg, blast: g.blast || 0, core: g.core || 0, knock: g.knock || 1, gun: u.gun, crate: g.crate || 0, burn: g.burn || 0, hook: g.hook || 0, life: g.range / g.speed });
+       x, y, z, vx: s * g.speed, vy: -(y - 1) / .9, vz: c * g.speed, dmg: g.dmg, blast: g.blast || 0, core: g.core || 0, knock: g.knock || 1, gun: u.gun, crate: g.crate || 0, burn: g.burn || 0, ...cable(g, u.reach > .5 ? Math.max(.8, u.reach - K.muzzle[2]) : 99) });
     }
     say(w, 'shot', { gun: big ? 'rocket' : u.gun, unit: u.id, x, y, z });
   }
@@ -586,7 +599,7 @@ const Sim = (() => {
     if (t.hp <= 0) return;
     if (t.hq) {
       if (w.over || (s.team === t.team && s.crate !== true)) return; const was = t.hp; t.hp = Math.max(0, t.hp - dmg * overtime(w) * (s.crate === true ? HQ.crate : s.ram ? 1 : HQ.armour(s.gun || ''))); t.hit = w.t; say(w, 'hqhit', { team: t.team, x: t.x, z: t.z, n: was - t.hp, by: s.by });
-      for (const q of [.75, .5, .25]) if (was > t.max * q && t.hp <= t.max * q) say(w, 'hqlow', { team: t.team, left: q, x: t.x, z: t.z });
+      for (const q of [.75, .5, .25]) if (was > t.max * q && t.hp <= t.max * q) { say(w, 'hqlow', { team: t.team, left: q, x: t.x, z: t.z }); const by = unit(w, s.by), p = by && !person(by) ? unit(w, by.driver) : by; if (p && !s.k) scoreStreak(w, p); }
       if (s.team && w.minds[t.team]) { w.minds[t.team].grudge = s.team; w.minds[t.team].grudgeAt = w.t; }
       if (t.hp <= 0) {                                         // last headquarters standing wins; a team without one is out
         w.out[t.team] = w.t; const left = w.teams.filter(q => !w.out[q]), last = left.length === 1; say(w, 'hqdown', { team: t.team, x: t.x, z: t.z, last, by: s.team || 0 });
@@ -605,7 +618,7 @@ const Sim = (() => {
   }
   function flyBombs(w, dt) {
     for (const g of w.bombs) {
-      g.vy -= GRAVITY * dt; g.x += g.vx * dt; g.y += g.vy * dt; g.z += g.vz * dt;
+      g.vy -= GRAVITY * (w.moon > w.t ? MOON : 1) * dt; g.x += g.vx * dt; g.y += g.vy * dt; g.z += g.vz * dt;
       const bump = (x, z, R) => {                              // bounce off anything taller than the grenade
         const dx = g.x - x, dz = g.z - z, d = Math.hypot(dx, dz) || .01; if (d >= R + BOMB.r) return;
         const nx = dx / d, nz = dz / d, into = g.vx * nx + g.vz * nz; g.x = x + nx * (R + BOMB.r); g.z = z + nz * (R + BOMB.r);
@@ -619,7 +632,7 @@ const Sim = (() => {
       const floor = standOn(w, g) + BOMB.r;
       if (g.y <= floor && g.vy <= 0) { if (g.vy < -3) say(w, 'tink', { x: g.x, y: g.y, z: g.z }); g.y = floor; g.vy = g.vy < -3 ? -g.vy * .35 : 0; g.vx *= .3; g.vz *= .3; }
       const touch = w.targets.some(t => open(t, g) && g.y < (t.hq ? 4.5 : t.big ? 3 : 2.1) && Math.hypot(t.x - g.x, t.z - g.z) < wide(t))
-        || w.units.some(u => u.id !== g.by && canHit(g, u) && g.y > u.y - .1 && g.y < u.y + TALL[u.kind] && Math.hypot(u.x - g.x, u.z - g.z) < KINDS[u.kind].r + BOMB.r + .1);
+        || w.units.some(u => u.id !== g.by && canHit(g, u) && g.y > u.y - .1 && g.y < u.y + tall(u) && Math.hypot(u.x - g.x, u.z - g.z) < size(u) + BOMB.r + .1);
       if ((g.fuse -= dt) <= 0 || touch) {
         g.gone = true; boom(w, g);
         for (let n = 0; n < (g.cluster || 0); n++) { const a = n / g.cluster * Math.PI * 2 + rnd(w), v = 4 + rnd(w) * 3; w.bombs.push({ ...g, id: id(w), gone: false, cluster: 0, x: g.x + Math.sin(a) * .4, y: g.y + .4, z: g.z + Math.cos(a) * .4, vx: Math.sin(a) * v, vy: 8 + rnd(w) * 3, vz: Math.cos(a) * v, fuse: .75 + rnd(w) * .35, blast: 2.5, dmg: 4 }); }
@@ -634,7 +647,7 @@ const Sim = (() => {
   // Takes health. s says who did it: { by, team, gun }. Friends never hurt friends, except with an explosive crate.
   function wound(w, u, n, s) {
     if (w.over || isDead(w, u) || u.safe > w.t || !w.units.includes(u) || (s.team === u.team && s.crate !== true)) return false;
-    u.hp -= n; u.hurtAt = w.t; if (s.team && s.team !== u.team) u.foe = { by: s.by, team: s.team, gun: s.gun, t: w.t };
+    u.hp -= n; u.hurtAt = w.t; if (s.team && s.team !== u.team) u.foe = { by: s.by, team: s.team, gun: s.gun, k: s.k, t: w.t };
     if (u.hp > 0) return false; die(w, u, s); return true;
   }
   // A mech is soft from behind: a hit travelling the way it is facing lands on the vents.
@@ -648,14 +661,15 @@ const Sim = (() => {
     }
     if (u.carry) letGo(w, u, u.x, u.y + 1.9, u.z, 0, 6, 0);
     if (u.gun && (u.ammo > 0 || u.gun === 'nuke') && u.gun !== 'blaster') disarm(w, u, Math.sin(u.yaw), Math.cos(u.yaw));
+    const run = u.streak || 0; u.streak = 0; if (u.big) shrink(w, u); u.held = 0;
     const f = s.team && s.team !== u.team ? s : u.foe && w.t - u.foe.t < 6 ? u.foe : null, by = f && [...w.units, ...w.dead].find(v => v.id === f.by), who = by && !person(by) ? unit(w, by.driver) : by;
     if (f) { w.kills[f.team]++; if (w.game === 'kills') w.score[f.team]++; }
-    say(w, 'die', { unit: u.id, name: u.name, team: u.team, killer: who ? who.name : null, killerId: f ? f.by : 0, kteam: f ? f.team : 0, gun: s.crate === true ? 'crate' : f?.gun, x: u.x, y: u.y, z: u.z });
-    if (who && person(who)) who.kills = (who.kills || 0) + 1;
+    say(w, 'die', { unit: u.id, name: u.name, team: u.team, killer: who ? who.name : null, killerId: f ? f.by : 0, kteam: f ? f.team : 0, gun: s.k ? s.gun : s.crate === true ? 'crate' : f?.gun, x: u.x, y: u.y, z: u.z });
+    if (who && person(who)) { who.kills = (who.kills || 0) + 1; if (!f.k && !s.k) scoreStreak(w, who); if (w.picks && run >= 3 && who.team !== u.team && !w.over) { say(w, 'ended', { by: who.name, unit: who.id, name: u.name, team: who.team, n: run }); w.fx.push({ id: id(w), kind: 'mystery', team: who.team, by: who.id, x: who.x, y: 15, z: who.z, vy: 0, t: 40, age: 0 }); } }      // stopping someone's run is worth a present
     // Friends mode: players and their opposite numbers come back. Otherwise a character is a life: when you lose
     // yours you carry on as one of your crew, and only a team with nobody left is sent someone new.
     const pid = played(w, u), rest = w.units.filter(v => v.team === u.team && person(v)), heir = pid && w.mode !== 'friends' && rest.filter(v => !played(w, v)).sort((a, b) => tier(b) - tier(a) || b.hp - a.hp)[0];
-    if (heir) { w.players[pid] = heir.id; heir.ai = false; heir.name = u.name; heir.safe = Math.max(heir.safe, w.t + 1); heir.stun = 0; if (heir.riding) { const v = unit(w, heir.riding); if (v) v.wasFire = true; } heir.wasFire = true; say(w, 'swap', { pid, unit: heir.id }); }
+    if (heir) { w.players[pid] = heir.id; heir.ai = false; heir.name = u.name; heir.ready = u.ready; heir.safe = Math.max(heir.safe, w.t + 1); heir.stun = 0; if (heir.riding) { const v = unit(w, heir.riding); if (v) v.wasFire = true; } heir.wasFire = true; say(w, 'swap', { pid, unit: heir.id }); }
     else if (w.mode === 'friends' ? u.base : pid || !rest.length) { u.back = RESPAWN[w.mode]; w.dead.push(u); }
     if (f && w.game === 'kills' && w.score[f.team] >= w.goal && !w.over) { w.over = { team: f.team, t: w.t }; say(w, 'over', { team: f.team }); }
   }
@@ -683,7 +697,7 @@ const Sim = (() => {
       say(w, 'back', { unit: u.id, x: u.x, z: u.z });
     }
   }
-  function struck(w, s, u, dir, blast) { say(w, 'ouch', { unit: u.id, dir, blast, dmg: s.dmg, x: s.x, y: Math.min(u.y + TALL[u.kind], Math.max(u.y + .6, s.y)), z: s.z }); }
+  function struck(w, s, u, dir, blast) { say(w, 'ouch', { unit: u.id, dir, blast, dmg: s.dmg, x: s.x, y: Math.min(u.y + tall(u), Math.max(u.y + .6, s.y)), z: s.z }); }
   // Thrown by an explosion: away and up, harder the closer it is. No stun, so you can steer all the way.
   function blast(w, s, u) {
     const K = KINDS[u.kind], dx = u.x - s.x, dz = u.z - s.z, flat = Math.hypot(dx, dz), d = Math.hypot(Math.max(0, flat - K.r), Math.max(0, u.y - s.y)), reach = s.blast + .8;
@@ -718,6 +732,7 @@ const Sim = (() => {
       if (b.type === 'boom') damage(w, 'boom', b, 9, b.x, b.y, b.z, s);
     }
   }
+  const size = u => u.big ? BIG.r : KINDS[u.kind].r, tall = u => u.big ? BIG.tall : TALL[u.kind];
   function pushOut(o, r, x, z, R) {
     const dx = o.x - x, dz = o.z - z, d = Math.hypot(dx, dz) || .01, over = r + R - d;
     if (over > 0) { o.x += dx / d * over; o.z += dz / d * over; } return over > 0;
@@ -750,7 +765,7 @@ const Sim = (() => {
     if (pad.plan?.ordered && pad.plan.id === what) { pad.plan = null; return say(w, 'cancel', {}); }
     pad.plan = { id: what, ordered: true, by: pid, hot: !!byId(what).needs, at: w.t, why: 'your order' }; pad.touch = -99; say(w, 'order', { id: what });
   }
-  const machines = (w, team) => w.units.filter(u => u.team === team && !person(u));
+  const machines = (w, team) => w.units.filter(u => u.team === team && !person(u) && u.kind !== 'magnet'), trucks = (w, team) => w.units.filter(u => u.team === team && u.kind === 'magnet');      // a magnet truck is a tool: it neither wins fights nor counts as a machine to be answered
   function strength(w, team) {
     let n = 0; for (const u of w.units) if (u.team === team) n += person(u) ? (.5 + tier(u) * .55) * (.4 + .6 * u.hp / u.max) : (u.kind === 'mech' ? 8 : KINDS[u.kind].worth || 5) * (.3 + .7 * u.hp / u.max);
     return n;
@@ -796,9 +811,12 @@ const Sim = (() => {
           if (have.includes(l.id)) s -= 1.1;                   // a mixed squad is a better squad
           why = t < .5 ? `${weak.name} is unarmed` : foeHeavy ? 'to fight their machine' : `${weak.name} needs a better gun`;
         } else if (l.id === 'mate') { if (all.length < 4 || (all.length < MAX_CREW && all.length <= theirSize)) { s = 3.6 + [0, 5.2, 3.2, 1.4, 0, 0][all.length] + Math.max(-1, theirSize - all.length) * .9 - cost * .4 - danger * 1.2 - (armed < .4 ? (all.length === 1 ? 1.8 : 3.4) : 0) - m.greed * .8; why = all.length === 1 ? `${up[0] && !up[0].ai ? 'you need' : 'one is not'} ${up[0] && !up[0].ai ? 'backup' : 'enough'}` : theirSize > all.length ? 'we are outnumbered' : 'to outnumber them'; } }
+        else if (l.id === 'magnet') {                          // hands for the building crew and trouble for theirs. Never instead of being armed
+          if (!trucks(w, team).length) { const far = w.blocks.filter(b => spare(b) && dist(b, pad) > 9).length; s = 3.8 + m.trick * 1.8 + (foeStack >= 3 ? 1.5 : 0) + (far >= 6 ? 1.3 : 0) + (all.length >= 3 ? 1.4 : all.length === 2 ? 0 : -6) - danger * 2.4 - cost * .3 + (stock >= l.n ? .6 : -2.5) - (armed >= .5 ? 0 : 5); why = foeStack >= 3 ? 'to pull their stack apart' : 'to haul crates home'; }
+        }
         else {                                                 // a tank or a mech: only when the team can afford the time
           const mech = l.id === 'mech', ready = armed >= .6, open = down >= 2;
-          if (ownHeavy < 1 && (!mech || hotNear || isHot(pad))) { s = (mech ? 6.4 + m.greed * 3 : l.id === 'jeep' ? 5.6 + m.nerve : l.id === 'magnet' ? 4.6 + m.trick * 2 + (foeStack >= 3 ? 1.6 : 0) : 6.6 + m.greed) + down * 1.2 - danger * 2.4 - cost * .3 + (stock >= l.n ? .6 : -2.5) - (ready || (open && armed > .4) ? 0 : 6) - (all.length < 2 ? 4 : all.length < 3 ? 1.2 : 0) + (foeHeavy ? .8 : 0) + (lead < -2 ? .8 : 0) + (n >= 4 ? 1.5 : 0) + (w.game === 'hq' ? 1.2 : 0); why = open ? 'they are down, now is the time' : foeHeavy ? 'to match theirs' : lead < -2 ? 'to turn this around' : 'the team is armed, time for the big push'; }
+          if (ownHeavy < 1 && (!mech || hotNear || isHot(pad))) { s = (mech ? 6.4 + m.greed * 3 : l.id === 'jeep' ? 5.6 + m.nerve : 6.6 + m.greed) + down * 1.2 - danger * 2.4 - cost * .3 + (stock >= l.n ? .6 : -2.5) - (ready || (open && armed > .4) ? 0 : 6) - (all.length < 2 ? 4 : all.length < 3 ? 1.2 : 0) + (foeHeavy ? .8 : 0) + (lead < -2 ? .8 : 0) + (n >= 4 ? 1.5 : 0) + (w.game === 'hq' ? 1.2 : 0); why = open ? 'they are down, now is the time' : foeHeavy ? 'to match theirs' : lead < -2 ? 'to turn this around' : 'the team is armed, time for the big push'; }
         }
         if (s > -50 && hotNear && !l.needs && cost > 0 && !danger && rnd(w) < .25 + m.trick * .45) { hot = true; s += .5; }
         s += rnd(w) * 1.3; if (!best || s > best.s) best = { s, id: l.id, hot: hot || !!l.needs || isHot(pad), why, for: l.make === 'weapon' ? weak && weak.id : null };
@@ -838,6 +856,7 @@ const Sim = (() => {
       if (g && rich && g.team !== team && crew.length > 2 && !hopeless && m.trick > .3 && !danger) { const t = foot.filter(u => !['gold', 'guard'].includes(u.role) && tier(u) >= 1 && !u.carry).sort((a, b) => dist(a, loot) - dist(b, loot))[0]; if (t && dist(t, loot) < 26) t.role = 'thief'; }
       if (raider && !(g && g.team === team)) { const q = foot.filter(u => u.role !== 'gold').sort((a, b) => dist(a, rack) - dist(b, rack))[0]; if (q) q.role = 'guard'; m.stance = 'defend'; }
     }
+    for (const v of trucks(w, team)) { const u = v.driver !== null && unit(w, v.driver); if (u && u.ai) u.role = 'haul'; }
     if (!plan?.ordered || crew.length > 1) mischief(w, team, m, up, crew, plan);
   }
 
@@ -897,7 +916,7 @@ const Sim = (() => {
      anyone who can hop them and are solid for a tank. Returns the furthest point on the route that can be walked to directly. */
   const GRID = 1.1, navs = {};
   function navOf(w, u) {
-    const K = KINDS[u.kind], key = w.map + (w.game === 'hq' ? 'h' : '') + (person(u) ? 'p' : u.kind); if (navs[key]) return navs[key];
+    const kind = u.big ? 'mech' : KINDS[u.kind] ? u.kind : 'mate', K = KINDS[kind], key = w.map + (w.game === 'hq' ? 'h' : '') + (kind === 'guy' || kind === 'mate' ? 'p' : kind); if (navs[key]) return navs[key];
     const m = mapOf(w), n = Math.ceil(m.size / GRID), side = 2 * n + 1, cost = new Float32Array(side * side);
     for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) {
       const x = (i - n) * GRID, z = (j - n) * GRID; let c = m.square || Math.hypot(x, z) < m.size - K.r * .6 ? 1 : 0;
@@ -981,7 +1000,7 @@ const Sim = (() => {
     if (u.eye !== foe.id) { u.eye = foe.id; u.eyeAt = w.t + .22 + rnd(w) * .25; }
     if (w.t > (u.wobbleAt || 0)) { u.wobbleAt = w.t + .3; u.wobble = (rnd(w) + rnd(w) - 1) * (.13 + Math.min(.1, Math.hypot(foe.mvx || 0, foe.mvz || 0) * .012)); }
     const d = dist(b, foe), T = (G.lob ? BOMB.air : d / G.speed) * .7, x = foe.x + (foe.mvx || 0) * T - b.x, z = foe.z + (foe.mvz || 0) * T - b.z, a = Math.atan2(x, z) + (u.wobble || 0);
-    b.looking = a; b.reach = Math.hypot(x, z); const off = Math.abs(Math.atan2(Math.sin(a - b.aim), Math.cos(a - b.aim)));
+    b.looking = a; b.reach = Math.hypot(x, z) + (G.hook && !G.tow ? 2.5 : 0); const off = Math.abs(Math.atan2(Math.sin(a - b.aim), Math.cos(a - b.aim)));
     if (w.t < u.eyeAt || d > G.range * .95 || (G.blast > 2 && d < 3.2) || (b.gun === 'nuke' && d < 7)) return;
     if (!clearShot(w, b, foe, G)) { b.looking = null; u.eyeAt = Math.max(u.eyeAt, w.t + .12); return; }   // lost sight of them: look where you're going
     if (G.every < .3 && Math.sin(w.t * 2.6 + b.id * 1.7) < -.45) return;
@@ -1092,7 +1111,57 @@ const Sim = (() => {
     const goal = b.looking !== null ? b.looking : w.t - (b.eyesAt ?? -9) < .45 && !b.carry ? b.eyes : b.yaw;   // lost them for a blink? keep facing there before turning away
     b.aim = turnTo(was, goal, (person(b) ? 11 : 5) * dt);
   }
+  /* Driving the magnet truck. It has two jobs: pull their stack apart, and fetch crates from the middle to our own pad.
+     Whichever is worth more right now. It is no weapon, so nobody goes looking for a fight in it: it shoves people off
+     only when it is badly hurt or they are on top of it. With a gun in hand there is always something better: get out and use that. */
+  function errand(w, v, team, m) {
+    const home = padOf(w, team), G = GUNS[v.gun] || GUNS.magnetgun, R = G.hook, stock = w.blocks.filter(b => spare(b) && dist(b, home) < 7).length; let best = null;
+    for (const p of w.pads) { const n = count(p); if (p.team === team || w.out[p.team] || n < 2) continue; const l = p.plan && byId(p.plan.id), guards = w.units.filter(e => e.team === p.team && dist(e, p) < 8 && armedFoe(e)).length, s = n * 1.6 + (l && l.n - n <= 2 ? 3.5 : 0) + (isHot(p) ? 2 : 0) + m.trick * 2 - guards * 1.1 - dist(p, v) / 6; if (!best || s > best.s) best = { what: 'wreck', x: p.x, z: p.z, team: p.team, s }; }
+    if (stock < 8) { const c = bunch(w, R, b => dist(b, home) > 7 && !w.pads.some(p => p.team !== team && !w.out[p.team] && dist(b, p) < 3.5), c => -dist(c, v) / 8 - dist(c, home) / 14); if (c && c.n >= (stock < 3 ? 1 : 2)) { const s = c.s + (stock < 3 ? 3.5 : stock < 6 ? 1.5 : -1); if (!best || s > best.s) best = { what: 'haul', x: c.x, z: c.z, s }; } }
+    return best;
+  }
+  // Where to stand to bring a bunch home in one pull: by our pad if the cable is long enough, or as near to it as it allows.
+  function berth(w, v, home, job, range) {
+    const g = navOf(w, v), a0 = Math.atan2(job.x - home.x, job.z - home.z); let best = null;
+    for (const r of [4, 5.5, 8, 11]) for (const k of [0, .5, -.5, 1, -1, 1.5, -1.5]) { const p = { x: home.x + Math.sin(a0 + k) * r, z: home.z + Math.cos(a0 + k) * r }, d = dist(p, job); if (d > range || d < 5 || blocked(w, p, job, true) || !walkable(g, p.x, p.z, p.x + .1, p.z)) continue; const s = r * 1.6 + dist(p, v) * .5 + (walkable(g, v.x, v.z, p.x, p.z) ? 0 : 3); if (!best || s < best.s) best = { ...p, s }; }
+    return best;
+  }
+  // Worth climbing into the truck? Only with work for it, nobody at the door, and somebody left on foot (or no crates at home to build with).
+  function haulable(w, u, v, m, team, rivalNear) {
+    if (v.ammo <= 0 || m.danger || ['gold', 'thief', 'escort', 'hunt', 'home', 'siege', 'sabotage'].includes(u.role)) return false; if (trucks(w, team).some(q => q !== v && q.driver !== null)) return false;
+    const home = padOf(w, team), onFoot = w.units.some(q => q !== u && q.team === team && person(q) && !q.riding); if (!onFoot && w.blocks.filter(b => spare(b) && dist(b, home) < 9).length >= 4) return false; return !!errand(w, v, team, m);
+  }
+  function hopOut(w, u, v, keep) { const o = out(u.team); v.driver = null; v.keep = w.t + keep; v.task = null; u.riding = null; u.y = v.y; u.vy = 6; u.x = v.x + (v.x > 0 ? -2.4 : 2.4); u.z = v.z + o.z; u.role = 'fight'; u.stay = null; }
+  function truck(w, u, v, list, foe, m, dt) {
+    const team = u.team, home = padOf(w, team), G = GUNS[v.gun], armed = u.gun && u.ammo > 0, d = foe ? dist(foe, v) : 99, people = list.filter(person), close = nearest(people, v, 6), onFoot = w.units.some(q => q !== u && q.team === team && person(q) && !q.riding);
+    const aim = (p, far) => { const a = Math.atan2(p.x - v.x, p.z - v.z), off = Math.abs(Math.atan2(Math.sin(a - v.aim), Math.cos(a - v.aim))); v.looking = a; if (off > .1 || v.cool > 0) return false; v.reach = far; shoot(w, v, Math.sin(a), Math.cos(a)); return true; };
+    // things that need a gun, not a magnet
+    const mineHq = w.game === 'hq' && hqOf(w, team), goal = w.game === 'hq' && hqOf(w, rival(w, team)), last = goal && goal.team !== team && goal.hp > 0 && goal.hp < goal.max * .15, raided = mineHq && people.some(e => dist(e, mineHq) < 12) && dist(v, mineHq) < 15;
+    if (last) { if (armed) { if (dist(goal, v) < 11) return hopOut(w, u, v, 12); goTo(w, v, goal.x, goal.z, 9, dt); return; } if (v.ammo > 0) { if (dist(goal, v) > G.range * .7) goTo(w, v, goal.x, goal.z, G.range * .6, dt); else aim(goal, dist(goal, v)); return; } }
+    if (armed && ((m.danger && dist(v, home) < 14) || raided)) return hopOut(w, u, v, 9);
+    if (w.game === 'gold') { const g = goldNow(w); if (g && g.loose && dist(g, v) < 6 && !people.some(e => dist(e, g) < 5)) { hopOut(w, u, v, 8); u.role = 'gold'; return; } }
+    // cornered
+    const hurting = w.t - v.hurtAt < 2.5, bad = v.hp < v.max * .4 && hurting && d < 10, swarmed = close && dist(close, v) < 3.6;
+    if (bad || swarmed) {
+      if (bad && armed && v.hp < v.max * .28) return hopOut(w, u, v, 6);
+      const e = close || foe; if (v.ammo > 0 && e) aim(e, Math.max(3, dist(e, v))); if (e) { const q = dist(e, v) || 1; walk(w, v, (v.x - e.x) / q, (v.z - e.z) / q, dt); } return;
+    }
+    if (v.ammo <= 0) { const b = nearest(w.pickups.filter(p => p.ammo), v, 14) || nearest(w.blocks.filter(spare), v); if (b && goTo(w, v, b.x, b.z, KINDS[v.kind].r + .6, dt)) melee(w, v, Math.atan2(b.x - v.x, b.z - v.z)); return; }
+    // nobody left on foot to build with what was fetched? then that's the next job
+    if (!onFoot && dist(v, home) < 9 && w.blocks.filter(b => spare(b) && dist(b, home) < 9).length >= 4 && count(home) < FULL) return hopOut(w, u, v, 16);
+    let t = v.task; if (!t || w.t > t.until || v.shots !== t.n) { t = errand(w, v, team, m); if (t) { t.until = w.t + 5; t.n = v.shots; if (t.what === 'haul') t.spot = berth(w, v, home, t, G.range * .97 + 1); } v.task = t; }
+    if (!t) { u.rut = null; const o = out(team); goTo(w, v, o.x * 11 + (o.z ? 4 : 0), o.z * 11 + (o.x ? 4 : 0), 1.5, dt); return; }      // nothing to pull: wait between the middle and home
+    const q = dist(t, v);
+    if (t.what === 'haul') {
+      const p = t.spot; if (p ? dist(p, v) > 1.3 : q > G.range * .8) { if (p) goTo(w, v, p.x, p.z, 1.2, dt); else goTo(w, v, t.x, t.z, G.range * .7, dt); return; }
+      aim(t, q); return;
+    }
+    const e = { x: t.x, z: t.z, id: 'pad' + t.team, y: 0, kind: 'mate' };
+    if (q > G.range * .85 || blocked(w, v, e, true)) { const p = q < 20 ? vantage(w, v, e, G.range * .7, G) : e; goTo(w, v, p.x, p.z, p === e ? G.range * .7 : .7, dt); return; }
+    if (aim(t, q)) say(w, 'raid', { team: t.team, from: team, by: u.name, unit: u.id, x: t.x, z: t.z });
+  }
   function think1(w, u, dt) {
+    if ((w.fx.length || u.big || u.held || u.ready?.length) && chaosMind(w, u, dt)) return;
     if (w.over) { if (w.over.team === u.team && u.y < .1 && rnd(w) < .05) u.jumpAt = w.t; return; }
     if (u.stun > 0) { u.job = null; return; }
     const team = u.team, m = w.minds[team], list = foes(w, team), T = tier(u);
@@ -1113,13 +1182,10 @@ const Sim = (() => {
       const v = unit(w, u.riding); if (!v) { u.riding = null; return; } if (v.stun > 0) return;
       if (!u.rut || Math.hypot(v.x - u.rut.x, v.z - u.rut.z) > 1.5 || v.shots !== u.rut.n) u.rut = { x: v.x, z: v.z, n: v.shots, t: w.t };
       else if (w.t - u.rut.t > 5) { u.rut = null; v.driver = null; v.keep = w.t + 9; u.riding = null; u.y = v.y; u.vy = 7; u.x = v.x + (v.x > 0 ? -2.4 : 2.4) + o.x * 1.5; u.z = v.z + o.z * 1.5; return; }     // wedged and useless: climb out and get on with it
+      if (v.kind === 'magnet') return truck(w, u, v, list, foe, m, dt);
       if (u.role === 'gold' || u.role === 'thief') { const g = goldNow(w), q = u.role === 'gold' ? g && g.loose : rackOf(w, other); if (q) { if (goTo(w, v, q.x, q.z, 4, dt) && !(list.some(e => person(e) && dist(e, v) < 7) && w.t - (v.hopAt ||= w.t) < 4)) { v.hopAt = 0; v.driver = null; v.keep = w.t + 6; u.riding = null; u.x = v.x + (q.x - v.x) * .6; u.z = v.z + (q.z - v.z) * .6; u.y = v.y; } else if (foe) fireAt(w, v, u, foe, dt); return; } }   // hop out for the gold
       if (!foe && (calm || !list.length)) { if (goTo(w, v, o.z ? u.side * 3 : o.x * 5, o.z ? o.z * 5 : u.side * 3, 2, dt)) u.rut = null; return; }                 // fall back to the middle and wait
       if (w.game === 'hq' && u.role !== 'home') { const e = hqOf(w, other), far = dist(e, v), arm = GUNS[v.gun]; if (!foe || dist(foe, v) > 8 || far < arm.range * .8 && dist(foe, v) > 5) { if (v.ammo > 0) { if (far > arm.range * .72 || !clearShot(w, v, e, arm)) { const p = far < 15 ? vantage(w, v, e, arm.range * .62, arm) : e; goTo(w, v, p.x, p.z, p === e ? arm.range * .6 : .6, dt); } fireAt(w, v, u, e, dt); return; } } }
-      if (v.kind === 'magnet' && v.ammo > 0) {                 // what it is for: pulling their stacks apart. Fighting only if somebody is right on top of it
-        const p = w.pads.filter(p => p.team !== team && !w.out[p.team] && count(p) > 1).sort((a, b) => dist(a, v) - count(a) * 3 - dist(b, v) + count(b) * 3)[0], reach = GUNS[v.gun].range * .7;
-        if (p && !(foe && dist(foe, v) < 5)) { const e = { x: p.x, z: p.z, id: 'pad' + p.team, y: 0, kind: 'mate' }; if (dist(p, v) > reach || blocked(w, v, e)) goTo(w, v, p.x, p.z, reach - 1, dt); fireAt(w, v, u, e, dt); return; }
-      }
       const t = foe || theirs, q = dist(t, v), want = v.kind === 'mech' ? 6 : 7.5;
       if (v.ammo <= 0) { const b = nearest(w.pickups.filter(p => p.ammo), v, 12) || nearest(w.blocks.filter(spare), v); if (b && goTo(w, v, b.x, b.z, KINDS[v.kind].r + .6, dt)) melee(w, v, Math.atan2(b.x - v.x, b.z - v.z)); }
       else if (foe && !clearShot(w, v, foe, GUNS[v.gun]) && q < 16) { const p = vantage(w, v, foe, want, GUNS[v.gun]); goTo(w, v, p.x, p.z, .6, dt); }
@@ -1178,6 +1244,7 @@ const Sim = (() => {
       if (person(v) || v.driver !== null) return false;
       const q = dist(v, u), rival = Math.min(99, ...list.filter(e => person(e) && !e.carry).map(e => dist(e, v))), mineToo = !v.claim || v.claim === u.id || !w.units.some(k => k.id === v.claim && k.team === team && !k.riding);
       if (!mineToo) return false;
+      if (v.kind === 'magnet' && !haulable(w, u, v, m, team, rival)) return false;
       return v.team === team ? !(v.keep > w.t) || rival < 9 : q < 17 && q < rival + 1 && v.hp > v.max * .2 && !(u.hp < u.max * .35 && q > 6);
     }), u, 30);
     if (v && u.gun !== 'nuke') { v.claim = u.id; if (goTo(w, u, v.x, v.z, KINDS[v.kind].r + 1.2, dt)) { board(w, u, v); say(w, 'enter', { x: u.x, z: u.z }); } shootNow(); return; }
@@ -1242,6 +1309,18 @@ const Sim = (() => {
     if (see) u.looking = Math.atan2(foe.x - u.x, foe.z - u.z); shootNow();
   }
 
+  // What a thumb on Fire means in the magnet truck: whatever is worth pulling in front of it. A stack of theirs first, then the thickest bunch of crates.
+  function towAt(w, v) {
+    const G = GUNS[v.gun], ahead = (x, z) => { const d = Math.hypot(x - v.x, z - v.z), a = Math.atan2(x - v.x, z - v.z) - v.yaw; return d > 3.4 && d < G.range + 1 && Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) < .75 && !blocked(w, v, { x, z }, true) ? d : 0; };
+    const p = w.pads.filter(p => p.team !== v.team && count(p) && ahead(p.x, p.z)).sort((a, b) => dist(a, v) - dist(b, v))[0]; if (p) return { x: p.x, z: p.z };
+    const c = bunch(w, G.hook, b => ahead(b.x, b.z)); return c && { x: c.x, z: c.z };
+  }
+  // The thickest bunch of loose crates that a magnet this size could take in one go.
+  function bunch(w, R, ok, score = () => 0) {
+    let best = null; const list = w.blocks.filter(b => spare(b) && !b.held && !b.off && ok(b));
+    for (const c of list) { const near = w.blocks.filter(b => b.y < 2 && Math.hypot(b.x - c.x, b.z - c.z) < R); if (near.some(b => b.fuse !== undefined)) continue; const n = near.filter(b => list.includes(b)).length, s = n + score(c); if (!best || s > best.s) best = { x: c.x, z: c.z, n, s }; }
+    return best;
+  }
   function step(w, inputs, dt) {
     w.t += dt; w.events = [];
     for (const pid in w.players) {
@@ -1249,19 +1328,21 @@ const Sim = (() => {
       if (i.order) order(w, pid, i.order);
       u.ai = !!i.auto || !!w.over; if (isDead(w, u) || u.ai) continue;   // auto: let the crew brain play this one
       u.pt = !i.assist && (i.ax || i.az) ? [u.x + i.ax, u.z + i.az] : null;
-      if (i.use) use(w, u);
+      if (i.streak) { const b = body(w, pid), d = Math.hypot(i.ax, i.az), k = Math.min(1, 18 / (d || 1)); callIn(w, u, d > .5 && !i.assist ? { x: b.x + i.ax * k, z: b.z + i.az * k } : { x: b.x + Math.sin(b.aim) * 8, z: b.z + Math.cos(b.aim) * 8 }); }
+      if (u.held || (u.riding && unit(w, u.riding)?.held)) continue;
+      if (i.use && !u.big) use(w, u);
       if (i.build) build(w, u);
       const b = body(w, pid);
       if (b.stun > 0) continue;                                // slapped: no control until the slide settles
       walk(w, b, i.mx, i.mz, dt);
-      const lk = i.assist ? assist(w, b) : (b.lock = null);
+      const tow = i.assist && GUNS[b.gun]?.tow && b.ammo > 0 ? towAt(w, b) : null, lk = tow ? (b.lock = null, tow) : i.assist ? assist(w, b) : (b.lock = null);
       b.sight = i.look || null; if (i.look) b.lock = null;
       if (i.assist) b.aim = turnTo(b.aim, lk ? Math.atan2(lk.x - b.x, lk.z - b.z) : b.yaw, 18 * dt); else if (i.ax || i.az) b.aim = Math.atan2(i.ax, i.az); else b.aim = b.yaw;
       b.reach = lk ? Math.hypot(lk.x - b.x, lk.z - b.z) : Math.hypot(i.ax, i.az);   // only a lobbed weapon cares how far
       if (i.jump && !KINDS[b.kind].wheels) b.jumpAt = w.t;
       const pull = i.fire && !b.wasFire; b.wasFire = i.fire;   // a fresh press: throws what you carry
       if (b.carry && pull) toss(w, b, b.aim);
-      else if (i.hit || (i.fire && !b.gun && !b.carry)) melee(w, b, i.assist ? b.yaw : b.aim);   // no weapon yet? fire throws a punch
+      else if (i.hit || (i.fire && (!b.gun || b.big) && !b.carry)) melee(w, b, i.assist ? b.yaw : b.aim);   // no weapon yet? fire throws a punch
       else if (i.fire && b.gun && !b.carry) shoot(w, b, Math.sin(b.aim), Math.cos(b.aim));
     }
     if (mapOf(w).teams) for (const t of w.teams) if (!w.out[t] && w.t >= w.minds[t].next) think(w, t);
@@ -1274,12 +1355,13 @@ const Sim = (() => {
       if (u.ai && person(u)) brain(w, u, dt);
       if (!w.units.includes(u)) continue;
       if (u.riding) continue;
-      const r = KINDS[u.kind].r;
-      if (u.kx || u.kz) { u.x += u.kx * dt; u.z += u.kz * dt; const k = Math.max(0, 1 - MELEE.grip * dt); u.kx *= k; u.kz *= k; if (Math.hypot(u.kx, u.kz) < .4) u.kx = u.kz = 0; }
+      if (u.held) continue;                                    // up in a beam: the ship decides where you are
+      const r = size(u);
+      if (u.kx || u.kz) { u.x += u.kx * dt; u.z += u.kz * dt; const k = Math.max(0, 1 - MELEE.grip * (floaty(w, u) ? .3 : 1) * dt); u.kx *= k; u.kz *= k; if (Math.hypot(u.kx, u.kz) < .4) u.kx = u.kz = 0; }
       for (const k of mapOf(w).rocks) if (u.y < topOf(w, k, u.x, u.z) - .3) pushOut(u, r, k[0], k[1], k[2]);
       const slim = u.squeeze > w.t;
       if (!slim) for (const p of w.pads) if (u.y < padTop(p) - .3) pushOut(u, r, p.x, p.z, 1.45);
-      for (const v of w.units) if (!slim && !(v.squeeze > w.t) && v !== u && !v.riding && Math.abs(v.y - u.y) < 1.5 && r <= KINDS[v.kind].r) pushOut(u, r, v.x, v.z, KINDS[v.kind].r);
+      for (const v of w.units) if (!slim && !(v.squeeze > w.t) && v !== u && !v.riding && !v.held && Math.abs(v.y - u.y) < 1.5 && r <= size(v)) pushOut(u, r, v.x, v.z, size(v));
       for (const t of w.targets) if (t.hp > 0 && u.y < (t.hq ? 9 : 2) && pushOut(u, r, t.x, t.z, t.hq ? t.r : t.big ? 1 : .6) && KINDS[u.kind].ride && u.driver !== null) hurt(w, t, (t.hq ? 6 : 30) * dt, { by: u.id, team: u.team, ram: true });
       for (const b of w.blocks) if (b.y < 1.2 && u.y < b.y + .3 && Math.hypot(b.x - u.x, b.z - u.z) < r + .6) pushOut(b, .6, u.x, u.z, r);
       confine(w, u); fall(w, u, dt);
@@ -1287,7 +1369,8 @@ const Sim = (() => {
     for (const u of w.units) if (u.riding) { const v = unit(w, u.riding); u.x = v.x; u.z = v.z; u.y = v.y; }
 
     for (const b of w.blocks) {
-      b.vy -= 26 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+      if (b.held) continue;
+      b.vy -= 26 * (w.moon > w.t ? MOON : 1) * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
       if (b.y < .6) { if (b.vy < -7) say(w, 'thud', { x: b.x, z: b.z }); b.y = .6; b.vy = b.vy < -4 ? -b.vy * .3 : 0; const gold = b.type === 'gold', f = Math.max(0, 1 - (gold ? 11 : 7) * dt), roll = gold ? 5 : 11; b.vx *= f; b.vz *= f;
         if (mapOf(w).teams) { b.vx -= (ground(w, b.x + .3, b.z) - ground(w, b.x - .3, b.z)) / .6 * roll * dt; b.vz -= (ground(w, b.x, b.z + .3) - ground(w, b.x, b.z - .3)) / .6 * roll * dt; } }   // rolls down into the bowl
       for (const k of mapOf(w).rocks) if (b.y - .6 < topOf(w, k, b.x, b.z) - .15) pushOut(b, .6, k[0], k[1], k[2]);   // thrown high enough, it sails over
@@ -1324,7 +1407,7 @@ const Sim = (() => {
         continue;
       }
       if (p.age > 9) { p.dropped = true; p.ammoLeft = GUNS[p.gun].start; continue; }   // never collected: first come, first served
-      const u = w.units.find(u => person(u) && (p.owner ? u.id === p.owner : played(w, u) && u.team === p.team) && !u.riding && Math.hypot(u.x - p.x, u.z - p.z) < 1.5 && (u.ai || p.by === u.id || !u.gun || u.ammo <= 0 || u.gun === p.gun));      // a player with a loaded gun is only handed what they built themselves
+      const u = w.units.find(u => person(u) && !u.big && (p.owner ? u.id === p.owner : played(w, u) && u.team === p.team) && !u.riding && Math.hypot(u.x - p.x, u.z - p.z) < 1.5 && (u.ai || p.by === u.id || !u.gun || u.ammo <= 0 || u.gun === p.gun));      // a player with a loaded gun is only handed what they built themselves
       if (u && !u.ai && u.gun && u.ammo > 0 && u.gun !== p.gun) w.pickups.push({ id: id(w), gun: u.gun, ammoLeft: u.ammo, dropped: true, owner: null, x: p.x, z: p.z, x0: u.x, z0: u.z, age: 0 });     // and their old one stays beside it
       if (u && !u.ai && u.gun && u.gun !== p.gun && u.ammo > 0) say(w, 'pickup', { unit: u.id, was: u.gun, gun: p.gun, x: u.x, z: u.z });
       if (u) { u.ammo = Math.min(GUNS[p.gun].max, (u.gun === p.gun ? u.ammo : 0) + GUNS[p.gun].start); u.gun = p.gun; u.lock = null; u.cool = 0; p.gone = true; say(w, 'pickup', { gun: p.gun, x: u.x, z: u.z }); }
@@ -1342,8 +1425,8 @@ const Sim = (() => {
       const earth = s.free && s.y <= .04; if (earth) s.y = .1;
       const t = w.targets.find(t => open(t, s) && (!s.free || s.y < tallAs(t)) && Math.hypot(t.x - s.x, t.z - s.z) < wide(t));
       const rock = earth || mapOf(w).rocks.some(k => Math.hypot(k[0] - s.x, k[1] - s.z) < k[2] && s.y < topOf(w, k, s.x, s.z)) || (mapOf(w).teams && Math.hypot(s.x, s.z) > mapOf(w).size + 1 && (!s.free || s.y < 1.5));
-      const v = !t && w.units.find(u => u.id !== s.by && canHit(s, u) && s.y > u.y - .1 && s.y < u.y + TALL[u.kind] && Math.hypot(u.x - s.x, u.z - s.z) < KINDS[u.kind].r + .25);
-      const crate = !t && !v && w.blocks.find(b => Math.abs(b.y - s.y) < .75 && Math.hypot(b.x - s.x, b.z - s.z) < .78);
+      const v = !t && w.units.find(u => u.id !== s.by && canHit(s, u) && s.y > u.y - .1 && s.y < u.y + tall(u) && Math.hypot(u.x - s.x, u.z - s.z) < size(u) + .25);
+      const crate = !t && !v && !s.tow && w.blocks.find(b => Math.abs(b.y - s.y) < .75 && Math.hypot(b.x - s.x, b.z - s.z) < .78);
       let cell = -1, pad = null;
       if (!t && !v && !crate) for (const p of w.pads) if (s.any || p.team !== s.team) { const i = p.cells.findIndex((c, i) => { if (!c) return false; const [x, z] = colAt(p, i % 4); return Math.abs((i > 3 ? 2 : .8) - s.y) < .66 && Math.hypot(x - s.x, z - s.z) < .74; }); if (i >= 0) { cell = i; pad = p; } }
       if (t || v || crate || pad || rock || s.life <= 0) {
@@ -1359,13 +1442,138 @@ const Sim = (() => {
     }
     w.shots = w.shots.filter(s => !s.gone);
     flyBombs(w, dt);
+    if (w.fx.length || w.units.some(u => u.big)) chaos(w, dt);
     return w;
+  }
+  /* ---------- killstreaks ----------
+     Two, three and five knock-outs in one life. Banking a golden crate or cracking a quarter off a headquarters counts as one.
+     Every one of these can turn on whoever called it, and what they knock out never counts towards the next. */
+  const STREAKS = [
+    { id: 'mystery', n: 2, name: 'Mystery crate' }, { id: 'banana', n: 2, name: 'Banana crate' }, { id: 'chicken', n: 2, name: 'Angry chicken' },
+    { id: 'hand', n: 3, name: 'Giant hand' }, { id: 'rain', n: 3, name: 'Crate rain' }, { id: 'moon', n: 3, name: 'Low gravity' },
+    { id: 'giant', n: 5, name: 'Giant mode' }, { id: 'tornado', n: 5, name: 'Tornado' }, { id: 'ufo', n: 5, name: 'UFO' }
+  ], LEVELS = [2, 3, 5], PICKS = ['mystery', 'hand', 'tornado'], BIG = { r: 1.45, tall: 6.4, hp: 4, for: 15 }, MOON = .26;
+  const checkPicks = l => LEVELS.map((n, i) => STREAKS.find(q => q.n === n && Array.isArray(l) && l.includes(q.id))?.id || PICKS[i]), dealPicks = roll => LEVELS.map(n => { const c = STREAKS.filter(q => q.n === n); return c[Math.floor(roll() * c.length)].id; });
+  const picksOf = (w, u) => w.picks && (w.picks[played(w, u)] || w.picks['t' + u.team]);
+  function scoreStreak(w, u) {
+    const mine = picksOf(w, u); if (!mine || w.over) return; u.streak = (u.streak || 0) + 1; const i = LEVELS.indexOf(u.streak);
+    if (i >= 0) { u.ready = [...(u.ready || []), mine[i]].slice(-3); u.readyAt = w.t; say(w, 'earned', { unit: u.id, id: mine[i], n: u.streak, name: u.name, team: u.team }); } if (u.streak >= 5) u.streak = 0;
+  }
+  function callIn(w, u, at) { if (!u.ready?.length || w.over || isDead(w, u)) return false; const what = u.ready[u.ready.length - 1]; if (what === 'giant' && (u.big || u.held)) return false; u.ready = u.ready.slice(0, -1); unleash(w, what, u, at); return true; }       // newest first
+  function clear(w, x, z, R) { const p = { x, z }; for (let n = 0; n < 3; n++) { for (const k of mapOf(w).rocks) pushOut(p, R, k[0], k[1], k[2]); for (const q of w.pads) pushOut(p, R, q.x, q.z, 1.9); for (const t of w.targets) if (t.hq) pushOut(p, R, t.x, t.z, t.r); confine(w, p); } return p; }      // the nearest open ground
+  function unleash(w, what, u, at) {
+    const q = STREAKS.find(q => q.id === what); if (!q) return; const p = { x: at.x, z: at.z }; confine(w, p); const base = { team: u.team, by: u.id, x: p.x, y: 0, z: p.z, age: 0 }, add = o => { const f = { id: id(w), ...base, ...o }; w.fx.push(f); return f; };
+    say(w, 'streak', { id: what, name: u.name, unit: u.id, team: u.team, x: p.x, z: p.z });
+    if (what === 'mystery') { const c = clear(w, p.x, p.z, .8); add({ kind: 'mystery', x: c.x, z: c.z, y: 15, vy: 0, t: 40 }); }
+    if (what === 'banana') for (let i = 0; i < 10; i++) { const a = i / 10 * 6.283 + rnd(w) * .5, v = 3 + rnd(w) * 5; add({ kind: 'peel', y: 4, vx: Math.sin(a) * v, vz: Math.cos(a) * v, vy: 5 + rnd(w) * 3, t: 38 + rnd(w) * 6, turn: a }); const old = w.fx.filter(f => f.kind === 'peel'); if (old.length > 30) old[0].t = 0; }
+    if (what === 'chicken') { const c = clear(w, u.x + Math.sin(u.aim) * 1.6, u.z + Math.cos(u.aim) * 1.6, .5); hatch(w, u.team, u.id, c); }
+    if (what === 'hand') { const v = body2(w, u), d = Math.hypot(p.x - v.x, p.z - v.z); add({ kind: 'hand', dir: d > .3 ? Math.atan2(p.x - v.x, p.z - v.z) : v.aim, t: 1.3 + .7, r: 6 }); }
+    if (what === 'rain') add({ kind: 'rain', t: 5.5, left: 12, next: .9, r: 7 });
+    if (what === 'moon') { w.moon = w.t + 12; for (const v of w.units) if (!v.riding && !v.held) v.vy = Math.max(v.vy, person(v) ? 6 : 4); for (const b of w.blocks) if (b.y < 1) b.vy = 4 + rnd(w) * 3; }
+    if (what === 'giant') { if (u.riding) { const v = unit(w, u.riding); if (v) v.driver = null; u.riding = null; const c = clear(w, u.x + 2, u.z, BIG.r); u.x = c.x; u.z = c.z; } if (u.carry) letGo(w, u, u.x, u.y + 2, u.z, Math.sin(u.yaw) * 6, 6, Math.cos(u.yaw) * 6); u.kept = { gun: u.gun, ammo: u.ammo }; u.gun = null; u.lock = null; u.big = w.t + BIG.for; u.max *= BIG.hp; u.hp = u.max; u.burn = 0; }
+    if (what === 'tornado') { const c = clear(w, p.x, p.z, 1); add({ kind: 'tornado', x: c.x, z: c.z, t: 14, tx: c.x, tz: c.z, next: 0, r: 5.5 }); }
+    if (what === 'ufo') add({ kind: 'ufo', x: p.x * .3, z: p.z * .3, y: 10.5, t: 24, trips: 3, state: 'come', tx: p.x, tz: p.z, clock: 0, r: 3.2 });
+  }
+  const body2 = (w, u) => u.riding ? unit(w, u.riding) || u : u;
+  const hatch = (w, team, by, c) => w.fx.push({ id: id(w), kind: 'chicken', team, by, x: c.x, y: .5, z: c.z, vx: 0, vz: 0, vy: 6, yaw: 0, age: 0, t: 20, hp: 8, peck: 0, side: 1, run: 0 });
+  function shrink(w, u) { if (!u.big) return; u.big = 0; u.hp = Math.max(1, u.hp / BIG.hp); u.max /= BIG.hp; if (u.kept && !u.gun) Object.assign(u, u.kept); u.kept = null; }
+  // What's in the box? Nobody knows, and half of it is good.
+  function unwrap(w, f, u) {
+    if (f.t <= 0) return; f.t = 0; const k = rnd(w), near = (n, d) => Array.from({ length: n }, (_, i) => { const a = i / n * 6.283 + rnd(w); return clear(w, f.x + Math.sin(a) * d, f.z + Math.cos(a) * d, .6); });
+    const what = k < .36 ? 'gun' : k < .52 ? 'health' : k < .62 ? 'ammo' : k < .86 ? 'boom' : 'chicken'; say(w, 'unwrap', { what, x: f.x, z: f.z, name: u?.name || '', team: u?.team || f.team });
+    if (what === 'gun') { const g = ['minigun_x', 'shotgun_x', 'rocket_x', 'grenade_x', 'sniper_x', 'flame_x', 'hook_x'][Math.floor(rnd(w) * 7)], c = near(1, 1.2)[0]; w.pickups.push({ id: id(w), gun: g, ammoLeft: GUNS[g].start, dropped: true, owner: null, x: c.x, z: c.z, x0: f.x, z0: f.z, age: 0 }); }
+    if (what === 'health') for (const c of near(3, 1.8)) w.pickups.push({ id: id(w), med: true, x: c.x, z: c.z, x0: f.x, z0: f.z, age: 0 });
+    if (what === 'ammo') for (const c of near(4, 1.8)) w.pickups.push({ id: id(w), ammo: true, x: c.x, z: c.z, x0: f.x, z0: f.z, age: 0 });
+    if (what === 'boom') for (const c of near(2, .7)) { const b = addBlock(w, c.x, c.z, 1, 'boom'); b.vy = 9; b.hp = 0; light(w, b, c.x, 1, c.z, { by: f.by, team: f.team, k: true, gun: 'k_mystery' }); b.fuse = 1.7; }
+    if (what === 'chicken') hatch(w, 0, 0, { x: f.x, z: f.z });      // belongs to nobody, hates everybody
+  }
+  // Thrown by something that doesn't care about sides. n: damage to the other side.
+  function fling(w, f, u, kx, kz, vy, stun, n, gun) {
+    if (u.safe > w.t || u.held || u.riding) return; const ride = !person(u), big = u.big ? .4 : 1; u.kx = kx * (ride ? .62 : 1) * big; u.kz = kz * (ride ? .62 : 1) * big; u.vy = Math.max(u.vy, vy * (ride ? .6 : 1) * big); if (!u.big) u.stun = Math.max(u.stun, stun * (ride ? .6 : 1)); u.jumpAt = -1;
+    if (u.carry) letGo(w, u, u.x, u.y + 2, u.z, kx * .4, 7, kz * .4); say(w, 'tossed', { unit: u.id, x: u.x, y: u.y + 1, z: u.z }); if (n && u.team !== f.team) wound(w, u, n, { by: f.by, team: f.team, gun, k: true });
+  }
+  function chaos(w, dt) {
+    for (const u of w.units) if (u.big && w.t > u.big) { shrink(w, u); say(w, 'shrunk', { unit: u.id, x: u.x, z: u.z }); }
+    for (const f of [...w.fx]) {
+      f.age += dt; f.t -= dt; const drop = () => { f.vy -= GRAVITY * (w.moon > w.t ? MOON : 1) * dt; f.y += f.vy * dt; if (f.y <= 0) { f.y = 0; f.vy = 0; return true; } return false; };
+      if (f.kind === 'mystery') {
+        const was = f.vy; if (f.y > 0 && drop()) say(w, 'thud', { x: f.x, z: f.z, v: was }); if (f.y > .3 || f.t <= 0) continue;
+        for (const u of w.units) if (!u.riding && u.y < 1) { if (u.ai && person(u) && Math.hypot(u.x - f.x, u.z - f.z) < 1.6) { unwrap(w, f, u); break; } if (!person(u) && Math.hypot(u.x - f.x, u.z - f.z) < size(u) + .7) { unwrap(w, f, unit(w, u.driver)); break; } pushOut(u, size(u), f.x, f.z, .7); }
+        const s = f.t > 0 && w.shots.find(s => !s.gone && Math.abs(s.y - .8) < .9 && Math.hypot(s.x - f.x, s.z - f.z) < .9); if (s) { s.gone = !s.blast; unwrap(w, f, unit(w, s.by)); }
+      }
+      else if (f.kind === 'peel') {
+        if (f.y > 0) { f.x += f.vx * dt; f.z += f.vz * dt; drop(); const c = clear(w, f.x, f.z, .4); f.x = c.x; f.z = c.z; continue; }
+        const u = w.units.find(u => !u.riding && !u.held && !u.big && u.y < .4 && u.safe <= w.t && !(u.slipAt > w.t) && (f.age > 1.4 || u.id !== f.by) && Math.hypot(u.x - f.x, u.z - f.z) < size(u) + .25); if (!u) continue;
+        const v = Math.hypot(u.mvx || 0, u.mvz || 0), a = v > 1 ? Math.atan2(u.mvx, u.mvz) : u.yaw, ride = !person(u); f.t = 0; u.slipAt = w.t + 1.5; u.kx = Math.sin(a) * (ride ? 19 : 24); u.kz = Math.cos(a) * (ride ? 19 : 24); u.stun = ride ? .9 : 1.1; u.jumpAt = -1; if (!ride) u.vy = 4;
+        if (u.carry) letGo(w, u, u.x, u.y + 2, u.z, Math.sin(a) * 9, 7, Math.cos(a) * 9); say(w, 'slip', { unit: u.id, x: u.x, z: u.z, team: u.team }); if (u.team !== f.team) u.foe = { by: f.by, team: f.team, gun: 'k_banana', k: true, t: w.t };
+      }
+      else if (f.kind === 'chicken') {
+        drop(); f.x += f.vx * dt; f.z += f.vz * dt; f.vx *= 1 - Math.min(1, 4 * dt); f.vz *= 1 - Math.min(1, 4 * dt); const s = w.shots.find(s => !s.gone && Math.abs(s.y - .6) < .8 && s.team !== f.team && Math.hypot(s.x - f.x, s.z - f.z) < .75); if (s) { s.gone = !s.blast; f.hp -= Math.min(4, s.dmg); f.vx += s.vx * .2; f.vz += s.vz * .2; }
+        if (f.hp <= 0 || f.t <= 0) { f.t = 0; say(w, 'poof', { x: f.x, z: f.z }); continue; }
+        const prey = w.units.filter(u => !u.held && (person(u) ? !u.riding : u.driver !== null) && u.safe <= w.t), foesNear = prey.filter(u => u.team !== f.team), v = nearest(foesNear.length ? foesNear : prey, f); if (!v || f.y > .6) continue;
+        const d = dist(v, f), mad = v.team === f.team; f.turned = mad && f.team ? 1 : 0; f.peck -= dt; if (d > size(v) + .75) { const g = heading(w, f, v.x, v.z), a = Math.atan2(g.x - f.x, g.z - f.z), sp = 8.1 * (f.hp < 4 ? 1.1 : 1); f.x += Math.sin(a) * sp * dt; f.z += Math.cos(a) * sp * dt; f.yaw = turnTo(f.yaw, a, 12 * dt); f.run += sp * dt; }
+        else if (f.peck <= 0 && v.y < 1.4) { f.peck = .55; f.vy = 4; f.yaw = Math.atan2(v.x - f.x, v.z - f.z); say(w, 'peck', { unit: v.id, x: f.x, y: .9, z: f.z }); if (person(v) && !v.big) { v.kx += Math.sin(f.yaw) * 5; v.kz += Math.cos(f.yaw) * 5; } wound(w, v, person(v) ? 2 : 1.2, { by: f.by, team: mad ? 0 : f.team, gun: 'k_chicken', k: true, crate: mad }); }
+        for (const k of mapOf(w).rocks) pushOut(f, .4, k[0], k[1], k[2]); for (const p of w.pads) pushOut(f, .4, p.x, p.z, 1.45); confine(w, f);
+      }
+      else if (f.kind === 'hand') {
+        if (f.age < 1.3 || f.done) continue; f.done = 1; const sx = Math.sin(f.dir), sz = Math.cos(f.dir); say(w, 'bigslap', { x: f.x, z: f.z, dir: f.dir, r: f.r });
+        for (const u of [...w.units]) { const dx = u.x - f.x, dz = u.z - f.z, d = Math.hypot(dx, dz); if (d < f.r + size(u) && u.y < 6) fling(w, f, u, sx * 30 + dx / (d || 1) * 5, sz * 30 + dz / (d || 1) * 5, 14, 1.1, person(u) ? 6 : 9, 'k_hand'); }
+        for (const b of w.blocks) if (Math.hypot(b.x - f.x, b.z - f.z) < f.r) { b.vx = sx * (16 + rnd(w) * 8); b.vz = sz * (16 + rnd(w) * 8); b.vy = 10 + rnd(w) * 5; if (b.type === 'gold') { b.vx *= .5; b.vz *= .5; } }
+        for (const p of w.pads) if (Math.hypot(p.x - f.x, p.z - f.z) < f.r + 1) for (let i = 7; i >= 0; i--) if (p.cells[i]) knockOff(w, p, i, sx * 14 + rnd(w) * 4, 10 + rnd(w) * 4, sz * 14 + rnd(w) * 4);
+        for (const q of w.fx) if (q.kind === 'chicken' && Math.hypot(q.x - f.x, q.z - f.z) < f.r) { q.vx = sx * 26; q.vz = sz * 26; q.vy = 14; }
+      }
+      else if (f.kind === 'rain') {
+        if (f.left > 0 && (f.next -= dt) <= 0) { f.next = .33; f.left--; const a = rnd(w) * 6.283, d = f.r * Math.sqrt(rnd(w)), c = clear(w, f.x + Math.sin(a) * d, f.z + Math.cos(a) * d, .7), b = addBlock(w, c.x, c.z, 17, 'boom'); b.vy = -9; if (rnd(w) < .6) { b.hp = 0; light(w, b, c.x, 17, c.z, { by: f.by, team: f.team, k: true, gun: 'k_rain' }); b.fuse = 1.5 + rnd(w) * .9; } }
+      }
+      else if (f.kind === 'tornado') {
+        if (Math.hypot(f.tx - f.x, f.tz - f.z) < 1 || f.age > f.next) { const u = rnd(w) < .6 && w.units.length ? w.units[Math.floor(rnd(w) * w.units.length)] : null, a = rnd(w) * 6.283, d = rnd(w) * 15; f.next = f.age + 2.4; f.tx = u ? u.x : Math.sin(a) * d; f.tz = u ? u.z : Math.cos(a) * d; }      // drawn to company, but not loyal to anyone
+        const a = Math.atan2(f.tx - f.x, f.tz - f.z); f.vx = (f.vx || 0) + (Math.sin(a) * 5.4 - (f.vx || 0)) * Math.min(1, dt * 1.6); f.vz = (f.vz || 0) + (Math.cos(a) * 5.4 - (f.vz || 0)) * Math.min(1, dt * 1.6); f.x += f.vx * dt; f.z += f.vz * dt; confine(w, f); if (f.age < .8) continue;
+        const swirl = (o, k) => { const dx = f.x - o.x, dz = f.z - o.z, d = Math.hypot(dx, dz) || .1, q = (1 - d / f.r) * k; return [dx / d * q + dz / d * q * 1.2, dz / d * q - dx / d * q * 1.2, d]; };
+        for (const u of [...w.units]) { if (u.riding || u.held || u.safe > w.t || u.tossed > w.t) continue; const [x, z, d] = swirl(u, 60); if (d > f.r) continue; u.kx += x * dt * (person(u) ? 1 : .7); u.kz += z * dt * (person(u) ? 1 : .7); if (d < 1.9 + size(u) * .4) { u.tossed = w.t + 1.6; const q = rnd(w) * 6.283; fling(w, f, u, Math.sin(q) * 23, Math.cos(q) * 23, 16, .9, person(u) ? 3.5 : 6, 'k_tornado'); } }
+        for (const b of w.blocks) { const [x, z, d] = swirl(b, 90); if (d > f.r || b.held) continue; b.vx += x * dt; b.vz += z * dt; if (b.y < 1) b.vy = Math.max(b.vy, 3); if (d < 1.7 && !(b.flung > w.t)) { const q = rnd(w) * 6.283, v = b.type === 'gold' ? 7 : 12 + rnd(w) * 6; b.flung = w.t + 1.2; b.vx = Math.sin(q) * v; b.vz = Math.cos(q) * v; b.vy = 13 + rnd(w) * 5; } }
+        for (const p of w.pads) if (Math.hypot(p.x - f.x, p.z - f.z) < 4 && w.t > (p.blown || 0)) { p.blown = w.t + .3; const full = p.cells.map((c, i) => c ? i : -1).filter(i => i >= 0); if (full.length) { const q = rnd(w) * 6.283; knockOff(w, p, full[full.length - 1], Math.sin(q) * 11, 14, Math.cos(q) * 11); } }
+      }
+      else if (f.kind === 'ufo') {
+        const aboard = [...w.units.filter(u => u.held === f.id), ...w.blocks.filter(b => b.held === f.id)], go = sp => { const dx = f.tx - f.x, dz = f.tz - f.z, d = Math.hypot(dx, dz), k = Math.min(1, sp * dt / (d || 1)); f.x += dx * k; f.z += dz * k; return d < .3; }; f.clock += dt;
+        if (f.state === 'come' && (go(9) || f.clock > 4)) { f.state = 'beam'; f.clock = 0; say(w, 'beam', { x: f.x, z: f.z }); }
+        else if (f.state === 'beam') {
+          for (const u of w.units) if (!u.held && !u.riding && u.safe <= w.t && u.y < 5 && aboard.length < 9 && Math.hypot(u.x - f.x, u.z - f.z) < f.r) { u.held = f.id; if (u.carry) letGo(w, u, u.x, u.y + 2, u.z, 0, 4, 0); say(w, 'beamed', { unit: u.id, x: u.x, z: u.z }); }
+          for (const b of w.blocks) if (!b.held && b.type !== 'gold' && b.y < 4 && aboard.length < 9 && Math.hypot(b.x - f.x, b.z - f.z) < f.r) b.held = f.id;
+          if (f.clock > 1.9) { f.clock = 0; f.state = 'carry'; const spot = clear(w, ...(() => { const a = rnd(w) * 6.283, d = 5 + rnd(w) * 14; return [Math.sin(a) * d, Math.cos(a) * d]; })(), 2); f.tx = spot.x; f.tz = spot.z; }
+        }
+        else if (f.state === 'carry' && (go(12) || f.clock > 3)) {
+          for (const o of aboard) { const a = rnd(w) * 6.283, d = rnd(w) * 2.6; o.held = 0; o.x = f.x + Math.sin(a) * d; o.z = f.z + Math.cos(a) * d; o.vy = 0; if (o.kind) { o.kx = o.kz = 0; o.y = Math.max(o.y, 5); o.stun = .5; if (o.team !== f.team) wound(w, o, person(o) ? 3 : 4, { by: f.by, team: f.team, gun: 'k_ufo', k: true }); } else { o.vx = Math.sin(a) * 4; o.vz = Math.cos(a) * 4; } }
+          if (aboard.length) say(w, 'dropped', { x: f.x, z: f.z }); f.trips--; f.clock = 0; const list = w.units.filter(u => !u.riding && !u.held), u = list[Math.floor(rnd(w) * list.length)]; f.state = f.trips > 0 && u ? 'come' : 'leave'; if (u) { f.tx = u.x; f.tz = u.z; }
+        }
+        else if (f.state === 'leave') { f.y += dt * 9; if (f.clock > 2) f.t = 0; }
+        for (const o of aboard) if (o.held) { const k = Math.min(1, dt * 3.4); o.x += (f.x - o.x) * k; o.z += (f.z - o.z) * k; o.y += ((o.kind ? 6.8 : 7.2) - o.y) * Math.min(1, dt * 2.4); if (o.kind) { o.stun = .25; o.vy = 0; o.kx = o.kz = 0; o.yaw += dt * 5; o.aim = o.yaw; } else { o.vx = o.vy = o.vz = 0; } }
+        if (f.t <= 0) for (const o of aboard) o.held = 0;
+      }
+    }
+    if (w.fx.some(f => f.t <= 0)) w.fx = w.fx.filter(f => f.t > 0);
+  }
+  /* How the computer handles all this. Returns true when it has decided what this character does right now. */
+  function chaosMind(w, u, dt) {
+    if (u.held || w.over) return !!u.held; const b = body2(w, u), team = u.team, list = foes(w, team).filter(person);
+    if (u.big) { const t = nearest(foes(w, team, true), u); if (t) { if (Math.hypot(t.x - u.x, t.z - u.z) > (t.r || size(t)) + BIG.r + 1.6) goTo(w, u, t.x, t.z, 1, dt); else { u.aim = u.yaw = Math.atan2(t.x - u.x, t.z - u.z); melee(w, u, u.aim); } } return true; }
+    const bad = w.fx.find(f => (f.kind === 'tornado' && Math.hypot(f.x - b.x, f.z - b.z) < f.r + 1.5) || (f.kind === 'hand' && !f.done && f.age > .35 && u.id % 3 && Math.hypot(f.x - b.x, f.z - b.z) < f.r + .5) || (f.kind === 'ufo' && f.state === 'beam' && u.id % 2 && Math.hypot(f.x - b.x, f.z - b.z) < f.r + 1) || (f.kind === 'rain' && f.left > 0 && Math.hypot(f.x - b.x, f.z - b.z) < f.r - 1));
+    if (bad && !(b.stun > 0)) { const a = Math.atan2(b.x - bad.x, b.z - bad.z) + .35 * (u.side || 1); walk(w, b, Math.sin(a), Math.cos(a), dt); if (!u.riding) return true; }
+    const gift = !u.riding && !u.carry && w.fx.find(f => f.kind === 'mystery' && f.y < .5 && Math.hypot(f.x - u.x, f.z - u.z) < 11), close = nearest(list, u, 9); if (gift && !close && !(u.stun > 0)) { goTo(w, u, gift.x, gift.z, 1, dt); return true; }
+    const hen = !u.riding && !(u.stun > 0) && !u.carry && w.fx.find(f => f.kind === 'chicken' && (f.team !== team || f.turned) && Math.hypot(f.x - u.x, f.z - u.z) < 2.4); if (hen) { u.aim = u.yaw = Math.atan2(hen.x - u.x, hen.z - u.z); melee(w, u, u.aim); return true; }
+    if (!u.ready?.length || w.t - (u.readyAt || 0) < 1.2 || w.t < (u.mull || 0) || u.stun > 0) return false; u.mull = w.t + .4;
+    const what = u.ready[u.ready.length - 1], t = nearest(list, b, 21), d = t ? dist(t, b) : 99, crowd2 = p => list.filter(v => dist(v, p) < 6).length - w.units.filter(v => v.team === team && person(v) && dist(v, p) < 6).length * 1.3; let at = null;
+    if (what === 'mystery') at = !t || d > 9 ? { x: b.x + Math.sin(b.yaw) * 4, z: b.z + Math.cos(b.yaw) * 4 } : null; else if (what === 'banana') at = t && d > 6 && d < 17 ? { x: b.x + (t.x - b.x) * .75, z: b.z + (t.z - b.z) * .75 } : null; else if (what === 'chicken') at = t || null;
+    else if (what === 'hand' || what === 'rain') { const p = padOf(w, rival(w, team)), stack = p && p.team !== team && count(p) >= 4 && dist(p, b) < 18 && dist(p, b) > 8 ? p : null; at = t && d > (what === 'rain' ? 9 : 7) && d < 18 && crowd2(t) > 0 ? t : stack; }
+    else if (what === 'moon') at = t && d < 15 ? b : null; else if (what === 'giant') at = !u.riding && t && d < 13 ? b : null; else at = t && d > 9 && d < 18 && crowd2(t) > -1 ? t : null;
+    if (!at && w.t - u.readyAt > 25) at = t || { x: 0, z: 0 }; if (at) callIn(w, u, { x: at.x, z: at.z }); return false;
   }
   // For the dev menu only. A real match server would simply not offer this.
   function cheat(w, pid, what, arg, side) {
     const u = me(w, pid), b = body(w, pid); if (!u) return;
     if (what === 'top up') { if (arg.god) { u.hp = u.max; b.hp = b.max; } if (arg.ammo && GUNS[b.gun]) b.ammo = GUNS[b.gun].max; return; }
     if (isDead(w, u) && what !== 'wipe') return;
+    if (what === 'streak') { const p = u.big && arg === 'giant' ? null : { x: b.x + Math.sin(b.aim) * 9, z: b.z + Math.cos(b.aim) * 9 }; if (p) unleash(w, arg, u, p); return; }
+    if (what === 'ready') { u.ready = [...(u.ready || []), arg].slice(-3); u.readyAt = w.t; return; }
     if (what === 'gun') { u.gun = arg; u.ammo = GUNS[arg].start; u.spent = false; u.lock = null; }
     if (what === 'machine') { const v = addUnit(w, arg, u.x + 3, u.z, side || u.team, side && side !== u.team ? null : u.owner); v.driver = null; v.keep = w.t + 20; confine(w, v); }
     if (what === 'med') w.pickups.push({ id: id(w), med: true, x: u.x + Math.sin(u.yaw) * 2.5, z: u.z + Math.cos(u.yaw) * 2.5, x0: u.x, z0: u.z, age: 0 });
@@ -1373,6 +1581,6 @@ const Sim = (() => {
     if (what === 'crate') addBlock(w, u.x + Math.sin(u.yaw) * 2, u.z + Math.cos(u.yaw) * 2, 5, 'boom');
     if (what === 'wipe') for (const v of w.units.filter(v => v.team !== u.team)) wound(w, v, 999, { by: u.id, team: u.team, gun: 'cheat' });
   }
-  return { cheat, predict, KINDS, unitOf: unit, DECK, CLASSIC, checkDeck, dealDeck, priceOf, inDeck, SIGHT, barrel, scan, TALL, others, out, HOME, sees: (w, a, b) => !blocked(w, a, b), MEDS, HQ, hqOf, GOLD, rackOf, goldNow, BOMB, MELEE, GUNS, CATCH, create, join, step, me, body, useTarget, padNear, crewPad, crewOf, played, need, mapOf, ground, topOf, foes, person, isDead, crowd, byId, recipe, shapeOf, isHot, ticking, HOT, possible, count, colAt, LADDER, KINDS, MAPS, FULL };
+  return { towAt, bunch, STREAKS, LEVELS, PICKS, checkPicks, dealPicks, callIn, unleash, scoreStreak, size, tall, BIG, cheat, predict, KINDS, unitOf: unit, DECK, CLASSIC, checkDeck, dealDeck, priceOf, inDeck, SIGHT, barrel, scan, TALL, others, out, HOME, sees: (w, a, b) => !blocked(w, a, b), MEDS, HQ, hqOf, GOLD, rackOf, goldNow, BOMB, MELEE, GUNS, CATCH, create, join, step, me, body, useTarget, padNear, crewPad, crewOf, played, need, mapOf, ground, topOf, foes, person, isDead, crowd, byId, recipe, shapeOf, isHot, ticking, HOT, possible, count, colAt, LADDER, KINDS, MAPS, FULL };
 })();
 if (typeof module !== 'undefined') module.exports = Sim;

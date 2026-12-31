@@ -12,11 +12,12 @@ const Locker = (() => {
   const GEAR = ['grenade', 'sniper', 'magnet', 'nuke', 'mech'];  // builds that come from packs; everything else you start with
   const ALL = [...GEAR, ...LOOKS.map(l => l.id)], FULL = 3, WIN = 3, LOSS = 1;                 // a pack takes 3: a win is a whole pack, a loss a third of one
   const look = id => LOOKS.find(l => l.id === id);
-  const blank = (era = 0) => ({ era, salt: 1 + Math.floor(Math.random() * 1e9), own: [], opened: 0, earned: FULL, deck: null, wear: {}, at: 0, uid: null });       // one pack to begin with
+  const blank = (era = 0) => ({ era, salt: 1 + Math.floor(Math.random() * 1e9), own: [], opened: 0, earned: FULL, deck: null, perks: null, wear: {}, at: 0, uid: null });       // one pack to begin with
   // Anything read back may be old, damaged or edited: keep only what makes sense.
   function clean(d) {
     const b = blank(); if (!d || typeof d !== 'object') return b; const n = (v, x) => Number.isFinite(v) && v >= 0 ? Math.floor(v) : x;
     b.era = n(d.era, 0); b.salt = n(d.salt, b.salt) || 1; b.own = Array.isArray(d.own) ? ALL.filter(i => d.own.includes(i)) : []; b.opened = n(d.opened, 0); b.earned = n(d.earned, FULL); b.at = n(d.at, 0); b.uid = typeof d.uid === 'string' ? d.uid : null;
+    b.perks = Array.isArray(d.perks) ? d.perks.filter(i => typeof i === 'string').slice(0, 3) : null;
     b.deck = Array.isArray(d.deck) ? d.deck.filter(i => typeof i === 'string').slice(0, 20) : null; for (const s in SLOTS) if (d.wear && b.own.includes(d.wear[s]) && look(d.wear[s])?.slot === s) b.wear[s] = d.wear[s]; return b;
   }
   // Two copies, say a phone and a laptop: keep everything won on either. Choices come from whichever changed last. Starting over (a newer era) beats both.
@@ -59,7 +60,7 @@ const Locker = (() => {
   return { LOOKS, SLOTS, RARE, GEAR, ALL, FULL, WIN, LOSS, look, blank, clean, merge, missing, packs, has, offer, open,
     get state() { return s; }, get where() { return where; },
     earn: won => change(s => { s.earned += won ? WIN : LOSS; }), take: id => { if (!packs(s) || !offer(s).includes(id)) return false; change(s => { s.own.push(id); s.opened++; }); return true; },
-    wear: (slot, id) => change(s => { if (id) s.wear[slot] = id; else delete s.wear[slot]; }), setDeck: d => change(s => { s.deck = [...d]; }),
+    wear: (slot, id) => change(s => { if (id) s.wear[slot] = id; else delete s.wear[slot]; }), setDeck: d => change(s => { s.deck = [...d]; }), setPerks: d => change(s => { s.perks = [...d]; }),
     gift: () => change(s => { s.earned += FULL; }), all: () => change(s => { s.own = [...ALL]; }), again: () => { const n = blank(s.era + 1); n.uid = s.uid; change(x => { for (const k in x) delete x[k]; Object.assign(x, n); }); } };
 })();
 if (typeof module !== 'undefined') module.exports = Locker;
