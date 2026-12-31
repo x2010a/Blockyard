@@ -32,7 +32,7 @@ function boot(saved) {
   let w = kept || fresh();
   const G = (x, z) => Sim.ground(w, x, z);                       // the rules measure height from the ground; the picture adds the ground back
   let picking = !kept;                                           // choosing a mode before the first match
-  window.yard = { get world() { return w; }, get eye() { return cameras.cockpit; }, get view() { return view; }, get burns() { return burns.length; } };
+  window.yard = { get world() { return w; }, get eye() { return cameras.cockpit; }, get cam() { return cam; }, get view() { return view; }, get burns() { return burns.length; } };
 
   /* ---------- scene ---------- */
   const scene = new THREE.Scene(); scene.background = new THREE.Color(0xa9e2e6); scene.fog = new THREE.Fog(0xa9e2e6, 120, 240);
@@ -49,8 +49,16 @@ function boot(saved) {
   const TEAM = { 1: { main: C.blue, dark: C.blueDark, light: 0x9db4ff }, 2: { main: C.red, dark: 0x9c1a2c, light: 0xffa3ad }, 3: { main: 0x8a3ff0, dark: 0x5a1fb0, light: 0xd2b0ff }, 4: { main: 0x39a82f, dark: 0x1f6b1a, light: 0xb4eaa6 } }, TEAMS = { 1: 'Blue', 2: 'Red', 3: 'Purple', 4: 'Green' };
   let stage = null, stageFor = 0, rackAt = [], padModels = [];
   // everything that stands still. Rebuilt only when the number of teams changes.
+  /* The flags behind each base. From the ground they are landmarks: tall, large, and always turned towards you, so you can find your
+     way home over the rocks. From above they stay short, or they would stand between you and the game. */
+  let flags = [];
+  function drawFlags(dt) {
+    const tallOnes = view === 'cockpit'; for (const f of flags) {
+      f.h += ((tallOnes ? 14 : 4.4) - f.h) * Math.min(1, dt * 8); const k = 1 + (f.h - 4.4) / 9.6 * 2.2; f.pole.scale.set(.22 * (1 + (k - 1) * .5), f.h, .22 * (1 + (k - 1) * .5)); f.pole.position.y = f.h / 2; f.cloth.scale.setScalar(k); f.cloth.position.y = f.h - .7 * k;
+      f.cloth.rotation.y = tallOnes ? Math.atan2(cam.position.x - f.x, cam.position.z - f.z) + (calm ? 0 : Math.sin(w.t * 1.8 + f.x) * .22) : 0; }
+  }
   function buildStage() {
-   if (stageFor === w.teams.length) return; stageFor = w.teams.length; if (stage) scene.remove(stage); stage = group(scene); const many = stageFor > 2, side = (x, z) => { let t = 0, d = -2; for (const q of w.teams) { const o = Sim.out(q), k = o.x * x + o.z * z; if (k > d) { d = k; t = q; } } return [t, d]; };
+   if (stageFor === w.teams.length) return; stageFor = w.teams.length; if (stage) scene.remove(stage); stage = group(scene); flags = []; const many = stageFor > 2, side = (x, z) => { let t = 0, d = -2; for (const q of w.teams) { const o = Sim.out(q), k = o.x * x + o.z * z; if (k > d) { d = k; t = q; } } return [t, d]; };
   {
     const size = Sim.mapOf(w).size, rings = [0, 2.4, 4.8, 7, 8.4, 9.8, 11.2, 12.6, 14, 15.4, 17, 19.4, 22, size + .4], seg = 60, pos = [], cols = [], c = new THREE.Color(), n = (i, j) => { const a = Math.sin(i * 127.1 + j * 311.7) * 43758.5; return a - Math.floor(a); };
     const at = (R, j, h) => { const a = j / seg * Math.PI * 2; return [Math.sin(a) * R, h ?? G(Math.sin(a) * R, Math.cos(a) * R), Math.cos(a) * R]; };
@@ -64,7 +72,7 @@ function boot(saved) {
     for (const [x, z, R, h] of Sim.mapOf(w).rocks) { const g = group(stage, x, G(x, z), z);
       if (h < 1.3) { g.rotation.y = Math.atan2(x, z) * 0; box(g, 0xe9eef5, 1.34, h + .9, 1.2, 0, h / 2 - .55, 0); box(g, 0xb9c6da, 1.36, .16, 1.22, 0, h - .08, 0); }   // low and pale: hop over these
       else { g.rotation.y = x * 1.7 + z; box(g, C.rock, R * 1.6, h + 1.5, R * 1.5, 0, h / 2 - .85, 0); box(g, C.rockTop, R * 1.64, .24, R * 1.54, 0, h - .12, 0); box(g, C.rock, R, h * .6 + 1.5, R, R * .55, h * .3 - .75, R * .45); box(g, C.rockTop, R * 1.03, .2, R * 1.03, R * .55, h * .6, R * .45); } }
-    for (const t of w.teams) for (const q of [-1, 1]) { const o = Sim.out(t), x = o.z ? q * 8 : o.x * 24.2, z = o.z ? o.z * 24.2 : q * 8, g = group(stage, x, top + .9, z); box(g, C.ink, .22, 4.4, .22, 0, 2.2, 0); box(g, TEAM[t].main, 1.9, 1.2, .1, .95, 3.7, 0); box(g, C.white, .5, .5, .12, .95, 3.7, 0); }
+    for (const t of w.teams) for (const q of [-1, 1]) { const o = Sim.out(t), x = o.z ? q * 8 : o.x * 24.2, z = o.z ? o.z * 24.2 : q * 8, g = group(stage, x, top + .9, z); const pole = box(g, C.ink, .22, 1, .22), cloth = group(g); box(cloth, TEAM[t].main, 1.9, 1.2, .1, .95, 0, 0); box(cloth, C.white, .5, .5, .12, .95, 0, 0); cloth.children.forEach((m, i) => { m.material = new THREE.MeshBasicMaterial({ color: i ? C.white : TEAM[t].main, fog: false }); });      /* no shading: a flag in shadow still has to say whose it is */ flags.push({ x, z, pole, cloth, h: 4.4, q }); }
   }
   // the pad
   for (const p of w.pads) { const g = group(stage, p.x, G(p.x, p.z), p.z); box(g, C.ink, 3.5, .14, 3.5, 0, .07, 0); box(g, TEAM[p.team].main, 3.1, .18, 3.1, 0, .1, 0);
@@ -167,7 +175,7 @@ function boot(saved) {
   // ropes: from the hook back to whoever fired it, and for a moment after it catches
   const ropes = [], tugs = []; let ropeNext = 0; const ropeMat = new THREE.MeshBasicMaterial({ color: C.ink }), ropeEnd = new THREE.Vector3();
   // from the hands of whoever fired; in first person that is our own gun, low on the right
-  const grip = (id, x, y, z) => view === 'cockpit' && Sim.body(w, ME).id === id ? ropeFrom.set(Sim.body(w, ME).kind === 'magnet' ? 0 : .34, -.42, -1.3).applyMatrix4(cam.matrixWorld) : ropeFrom.set(x, y, z), ropeFrom = new THREE.Vector3();
+  const grip = (id, x, y, z) => view === 'cockpit' && !eye.chase && Sim.body(w, ME).id === id ? ropeFrom.set(.34 * wider(), -.42 * wider(), -1.3).applyMatrix4(cam.matrixWorld) : ropeFrom.set(x, y, z), ropeFrom = new THREE.Vector3();
   function rope(ax, ay, az, bx, by, bz, fat) { let m = ropes[ropeNext++]; if (!m) { m = new THREE.Mesh(unitBox, ropeMat); scene.add(m); ropes.push(m); } m.visible = true; m.position.set((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2); m.lookAt(ropeEnd.set(bx, by, bz)); m.scale.set(fat ? .13 : .07, fat ? .13 : .07, Math.hypot(ax - bx, ay - by, az - bz)); }
   const live = new Map(), tilt = new THREE.Quaternion(), axis = new THREE.Vector3(), hot = new THREE.MeshBasicMaterial({ color: 0xffffff });
   // white flash: borrow every part's paint for a moment, then give it back
@@ -423,7 +431,7 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   const myName = () => Net.role ? Sim.me(w, ME)?.name : null;
   function hear(e0) {
     const n = myName(), e = n && (e0.name === n || e0.killer === n || e0.by === n) ? { ...e0, name: e0.name === n ? 'You' : e0.name, killer: e0.killer === n ? 'You' : e0.killer, by: e0.by === n ? 'You' : e0.by } : e0;
-    if (e.type === 'shot') { const m = live.get(e.unit), own = Sim.body(w, ME).id === e.unit; if (own || !(shotCount++ % 3)) sound(base(e.gun)); if (e.gun === 'nuke') shake(.5); if (m) m.kick = 1; const inHand = own && view === 'cockpit', soft = /^(flame|hook|magnetgun)/.test(e.gun); if (soft) return; if (base(e.gun) === 'sniper' && own) shake(.22); if (!inHand) puff(e.x, e.y, e.z, C.yellow, 2, 1.6); if (base(e.gun) === 'cannon') shake(.25); if (base(e.gun) === 'shotgun') { if (!inHand) puff(e.x, e.y, e.z, C.yellow, 8, 4); if (own) shake(.22); } return; }
+    if (e.type === 'shot') { const m = live.get(e.unit), own = Sim.body(w, ME).id === e.unit; if (own || !(shotCount++ % 3)) sound(base(e.gun)); if (e.gun === 'nuke') shake(.5); if (m) m.kick = 1; const inHand = own && view === 'cockpit' && !eye.chase, soft = /^(flame|hook|magnetgun)/.test(e.gun); if (soft) return; if (base(e.gun) === 'sniper' && own) shake(.22); if (!inHand) puff(e.x, e.y, e.z, C.yellow, 2, 1.6); if (base(e.gun) === 'cannon') shake(.25); if (base(e.gun) === 'shotgun') { if (!inHand) puff(e.x, e.y, e.z, C.yellow, 8, 4); if (own) shake(.22); } return; }
     if (e.type === 'yank') { tugs.push({ t: .28, by: e.by, x: e.x, y: e.y + G(e.x, e.z), z: e.z, tx: e.tx, ty: e.ty + G(e.tx, e.tz), tz: e.tz, big: e.big }); puff(e.x, e.y, e.z, C.tealLight, e.big ? 16 : 7, 5); if (e.big) { const d = domes[domeNext++ % domes.length]; d.life = .6; d.r = 2.4; d.m.position.set(e.x, G(e.x, e.z) + e.y, e.z); } sound('yank'); return; }
     if (e.type === 'swing') { const m = live.get(e.unit); if (m) m.punch = 1; if (Sim.body(w, ME).id !== e.unit) return; slashLife = 1; slash.rotation.y = e.dir; slash.scale.setScalar(e.reach); }
     if (e.type === 'mark') { if (e.by === Sim.body(w, ME).id) markSound(e.down); return; }
@@ -505,10 +513,11 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   const mouse = new THREE.Vector2(0, .3); let mouseSeen = false, lastX = 0, lastY = 0;
   // Everyone sees their own base at the bottom. Sticks and keys mean what they look like, so they turn with it.
   const sights = {}; let sight = '';
+  const sightFor = want => {
+    if (!sights[want]) { const c = '#' + TEAM[want].main.toString(16).padStart(6, '0'), ring = (col, k) => `<g fill="none" stroke="${col}" stroke-width="${k}" stroke-linecap="round"><circle cx="24" cy="24" r="14"/><path d="M24 4v11M24 33v11M4 24h11M33 24h11"/></g><circle cx="24" cy="24" r="${1.4 + k / 2}" fill="${col}"/>`; sights[want] = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48">${ring('#17263b', 9)}${ring('#ffffff', 7)}${ring(c, 3.6)}</svg>`)}")`; } return sights[want]; };
   function aimCursor() {
     const on = view === 'overhead' && !watching && !picking && !isTouch() && menu.hidden && !w.over, want = on ? my : 0; if (want === sight) return; sight = want;
-    if (want && !sights[want]) { const c = '#' + TEAM[want].main.toString(16).padStart(6, '0'), ring = (col, k) => `<g fill="none" stroke="${col}" stroke-width="${k}" stroke-linecap="round"><circle cx="24" cy="24" r="14"/><path d="M24 4v11M24 33v11M4 24h11M33 24h11"/></g><circle cx="24" cy="24" r="${1.4 + k / 2}" fill="${col}"/>`; sights[want] = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48">${ring('#17263b', 9)}${ring('#ffffff', 7)}${ring(c, 3.6)}</svg>`)}") 24 24, crosshair`; }
-    $('view').style.cursor = want ? sights[want] : '';
+    $('view').style.cursor = want ? sightFor(want) + ' 24 24, crosshair' : '';
   }
   let homeward = [0, 1]; const spin = (x, z) => [x * homeward[1] + z * homeward[0], z * homeward[1] - x * homeward[0]], unspin = (x, z) => [x * homeward[1] - z * homeward[0], z * homeward[1] + x * homeward[0]];
   function faceHome() { const u = Sim.me(w, ME); if (u) my = u.team; if (picking || my === 1) homeward = [0, 1]; else { const o = Sim.out(my), d = Math.hypot(o.x, o.z) || 1; homeward = [o.x / d, o.z / d]; } }
@@ -523,33 +532,46 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     }
     ,
     /* First person. The rules only ever hear a direction, exactly as they do from the camera above. */
+    /* At the wheel of something, the camera drops back and follows it. You still look with the mouse; the sight in the middle is what gets shot. */
     cockpit: {
+      chase: false, was: 0, ease: 0, stillFor: 0, from: new THREE.Vector3(), BACK: { jeep: [8.4, 1], tank: [10, 1.3], magnet: [10.2, 1.4], mech: [12, 1.6] },
+      // what the sight is on, as a point in the world
+      mark(b) { const d = this.line(), E = [cam.position.x, cam.position.y, cam.position.z], t = Sim.scan(w, b.team, E, d, this.gap || this.BACK[b.kind][0] + 1.6); return E.map((v, i) => v + d[i] * t); },
+      follow(b, dt) {
+        const [back, rise] = this.BACK[b.kind], d = this.line(), top = G(b.x, b.z) + b.y + Sim.SIGHT[b.kind][0] + rise; this.rise = this.rise === null || Math.abs(this.rise - top) > 4 ? top : this.rise + (top - this.rise) * Math.min(1, dt * 14);
+        let far = back; for (let t = 1.2; t <= back; t += .3) { const x = b.x - d[0] * t, z = b.z - d[2] * t, y = this.rise - d[1] * t - G(x, z); if (y < .5 || Sim.mapOf(w).rocks.some(k => Math.hypot(k[0] - x, k[1] - z) < k[2] + .3 && y < Sim.topOf(w, k, x, z) + .3) || w.targets.some(q => q.hq && q.hp > 0 && y < 7.8 && Math.hypot(q.x - x, q.z - z) < q.r + .3)) { far = Math.max(2.4, t - .3); break; } }       // never inside a rock, a wall or the ground
+        this.gap = (this.gap || far) + (far - (this.gap || far)) * Math.min(1, dt * (far < this.gap ? 18 : 4));
+        spot.set(b.x - d[0] * this.gap, Math.max(this.rise - d[1] * this.gap, G(b.x - d[0] * this.gap, b.z - d[2] * this.gap) + .5), b.z - d[2] * this.gap); this.ease = Math.max(0, this.ease - dt * 3); const k = this.ease * this.ease * (3 - 2 * this.ease); spot.lerp(this.from, k);
+        cam.position.copy(spot); cam.lookAt(spot.x + d[0], spot.y + d[1], spot.z + d[2]); focus.set(b.x, G(b.x, b.z), b.z);
+        // hands off the mouse for a moment and it swings round behind the way you are driving
+        this.stillFor += dt; const turn = Math.atan2(Math.sin(b.yaw - this.yaw), Math.cos(b.yaw - this.yaw)), moving = b.walked !== this.walked; this.walked = b.walked; if (moving && !firing && !thumb && this.stillFor > 1.1 && Math.abs(turn) < 2) this.yaw += turn * Math.min(1, dt * .65);
+      },
       yaw: 0, pitch: -.08, on: false, rise: null,
-      eye: b => Sim.SIGHT[b.kind][0], look() { const c = Math.cos(this.pitch); return [Math.sin(this.yaw) * c, Math.sin(this.pitch), Math.cos(this.yaw) * c]; },
-      turn(dx, dy) { this.yaw -= dx; this.pitch = Math.max(-1.1, Math.min(.75, this.pitch - dy)); },
+      eye: b => Sim.SIGHT[b.kind][0], line() { const c = Math.cos(this.pitch); return [Math.sin(this.yaw) * c, Math.sin(this.pitch), Math.cos(this.yaw) * c]; },
+      // the rules measure from the machine itself, so hand them the line from there to whatever the sight is on
+      look(b) { if (!this.chase || !Sim.KINDS[b.kind].ride) return this.line(); const P = this.mark(b), d = [P[0] - b.x, P[1] - G(b.x, b.z) - b.y - this.eye(b), P[2] - b.z], n = Math.hypot(...d) || 1; return d.map(v => v / n); },
+      turn(dx, dy) { if (Math.abs(dx) + Math.abs(dy) > .002) this.stillFor = 0; this.yaw -= dx; this.pitch = Math.max(-1.1, Math.min(.75, this.pitch - dy)); },
       place(b, dt) {
+        if (this.chase) return this.follow(b, dt);
         const y = G(b.x, b.z) + b.y + this.eye(b); this.rise = this.rise === null || Math.abs(this.rise - y) > 3 ? y : this.rise + (y - this.rise) * Math.min(1, dt * 22);        // smooths the facets of the slope, not the jumps
         const bob = calm || b.y > .1 ? 0 : Math.sin(b.walked * (b.kind === 'mech' ? 1.5 : 2.6) * 2) * (b.kind === 'mech' ? .07 : .035), c = Math.cos(this.pitch), back = 0;
         cam.position.set(b.x + Math.sin(this.yaw) * back, this.rise + bob, b.z + Math.cos(this.yaw) * back); cam.lookAt(cam.position.x + Math.sin(this.yaw) * c, cam.position.y + Math.sin(this.pitch), cam.position.z + Math.cos(this.yaw) * c); focus.set(b.x, G(b.x, b.z), b.z); },
       // where the middle of the screen touches the ground: the direction to shoot, how far to lob, and which corner of the pad to fill
       aim(b) {
+        if (this.chase && Sim.KINDS[b.kind].ride) { const P = this.mark(b); return [P[0] - b.x, P[2] - b.z]; }
         const s = Math.sin(this.yaw), c = Math.cos(this.yaw), k = Math.tan(this.pitch), y0 = G(b.x, b.z) + b.y + this.eye(b); let d = 1.2; while (d < 24 && y0 + k * d > G(b.x + s * d, b.z + c * d) + .3) d += .4;
         return [s * d, c * d]; }
     }
   };
-  let view = 'overhead', fps = false; try { fps = localStorage.getItem('yard-fps') === '1'; } catch (e) {}
+  let view = 'overhead', fps = false;                              // always opens in third person; first person is a choice
   const eye = cameras.cockpit;
   // what you see of yourself: whatever is in your hands, hung on the camera
   scene.add(cam); const mine = group(cam); let mineIs = ''; mine.visible = false;
   function drawMine(b, dt) {
-    mine.visible = view === 'cockpit'; if (!mine.visible) return; const key = [b.kind, b.gun, b.carry, b.team, Locker.state.wear.paint].join();
+    mine.visible = view === 'cockpit' && !eye.chase; if (!mine.visible) return; const key = [b.kind, b.gun, b.carry, b.team, Locker.state.wear.paint].join();
     if (key !== mineIs) {
       mineIs = key; mine.clear(); mine.parts = {}; const T = TEAM[b.team], q = mine.parts;
-      if (b.kind === 'tank') { q.gun = group(mine, 0, -.95, -1.5); box(q.gun, C.steel, .34, .34, 2.2, 0, 0, -.6); box(q.gun, C.ink, .5, .5, .4, 0, 0, -1.7); box(mine, T.dark, 2.2, .5, .9, 0, -1.35, -1.4); }
-      else if (b.kind === 'jeep') { q.gun = group(mine, 0, -.62, -1.5); q.gunZ = -1.2; box(q.gun, C.steel, .24, .24, .5, 0, 0, 0); for (const x of [-.07, .07]) box(q.gun, C.ink, .09, .09, 1, x, 0, -.6); box(mine, T.main, 1.9, .3, 1, 0, -1.25, -1.7); box(mine, C.ink, 1.9, .08, .08, 0, -.98, -1.3); }
-      else if (b.kind === 'magnet') { q.gun = group(mine, 0, -.9, -1.5); q.gunZ = -1.7; box(q.gun, C.yellow, .26, .26, 1.4, 0, 0, .1); box(q.gun, C.red, 1.1, .34, .3, 0, 0, -.6); for (const x of [-.42, .42]) { box(q.gun, C.red, .28, .34, .5, x, 0, -.9); box(q.gun, C.white, .3, .36, .24, x, 0, -1.2); } box(mine, T.dark, 2.2, .3, .7, 0, -1.4, -1.4); }
-      else if (b.kind === 'mech') { q.arms = [-1, 1].map(s => { const a = group(mine, s * 1.15, -.85, -1.7); box(a, T.dark, .7, .6, .9, 0, .1, .3); box(a, C.steel, .42, .42, 1, 0, 0, -.4); box(a, C.ink, .54, .54, .3, 0, 0, -.95); return a; }); box(mine, C.white, 3.4, .2, .3, 0, -1.3, -1.5); }
-      else {
+      {
         q.left = group(mine, -.42, -.46, -.75); box(q.left, T.dark, .17, .17, .5, 0, 0, .12); box(q.left, C.face, .18, .18, .16, 0, 0, -.2);
         q.right = group(mine, .36, -.36, -.7); box(q.right, T.dark, .17, .17, .5, 0, -.1, .2); box(q.right, C.face, .18, .18, .16, 0, -.1, -.1);
         if (b.gun) { const g = gunModel(b.gun, Locker.state.wear.paint); g.rotation.y = Math.PI; g.scale.multiplyScalar(.52); g.position.set(0, .04, -.22); q.right.add(g); q.flash = new THREE.Mesh(unitBox, glow); q.flash.position.set(0, .06, -.74); q.right.add(q.flash); }        // a small muzzle flash of our own, that never hides the sights
@@ -563,7 +585,7 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     if (q.flash) { q.flash.visible = kick > .72 && !b.carry; q.flash.scale.setScalar(.07 + Math.random() * .07); q.flash.rotation.z = Math.random() * 3; }
     if (q.right && !b.carry) { q.right.position.z = -.7 + kick * .14; q.right.rotation.x = kick * .16; q.left.position.set(-.42 + jab * .5, -.46 + jab * .2, -.75 - jab * .55); q.left.rotation.y = -jab * .9; }
   }
-  function setFps(on) { fps = on; try { localStorage.setItem('yard-fps', on ? '1' : '0'); } catch (e) {} if (!on) release(); if (on) grab(); }
+  function setFps(on) { fps = on; if (!on) release(); if (on) grab(); }
   /* The mouse is held inside the game while you are in first person. Esc lets it go; a click takes it again. A refusal is
      normal (browsers won't take it back for a second or so after Esc), so keep trying: only a browser that says no to
      several clicks in a row gets the other way of looking, where moving the mouse turns you and the edges keep turning. */
@@ -588,7 +610,10 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   let toldStuck = false, stuckTill = -1;
   function chooseView(b, dt) {
     const u = Sim.me(w, ME), next = fps && !watching && !picking && !w.over && !Sim.isDead(w, u) ? 'cockpit' : 'overhead';
-    if (next !== view) { view = next; const inside = view === 'cockpit'; if (inside) { eye.yaw = b.aim; eye.pitch = -.08; eye.rise = null; } else { look = null; } cam.near = inside ? .12 : .5; document.body.classList.toggle('fps', inside); size(); }
+    if (next !== view) { view = next; const inside = view === 'cockpit'; if (inside) { eye.yaw = b.aim; eye.pitch = -.08; eye.rise = null; } else { look = null; } document.body.classList.toggle('fps', inside); eye.chase = null; }
+    const chase = view === 'cockpit' && !!Sim.KINDS[b.kind].ride; if (chase !== eye.chase || (chase && eye.was !== b.id)) {      // in or out of a machine
+      if (chase) { eye.from.copy(cam.position); eye.ease = eye.chase === null || calm ? 0 : 1; eye.yaw = b.yaw; eye.pitch = -.14; eye.gap = 0; eye.stillFor = 0; } else if (eye.chase) eye.pitch = -.08;
+      eye.chase = chase; eye.was = b.id; eye.rise = null; cam.near = view === 'cockpit' && !chase ? .12 : .5; document.body.classList.toggle('chase', chase); size(); showFov(false); }
     if (locked() && (!fps || watching || picking || w.over)) release();
     const loose = view === 'cockpit' && !isTouch() && !locked() && menu.hidden && performance.now() - freedAt > 650; $('free').hidden = !(loose && (lockable || w.t < stuckTill)); if (!lockable && !toldStuck && loose) { toldStuck = true; stuckTill = w.t + 7; $('free').innerHTML = 'Your browser won’t hold the mouse here<small>Move to the edge to keep turning, or try Full screen</small>'; }
     aimCursor(); document.body.classList.toggle('nocursor', view === 'cockpit' && !isTouch() && menu.hidden && !(loose && lockable)); if (!menu.hidden) $('mouse-log').textContent = 'Mouse: ' + mouseLog;
@@ -637,7 +662,7 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   $('pick-practice').onclick = () => { wake(); game = 'practice'; restart(); choose(false); if (fps) grab(); };
   for (const t of [1, 2, 3, 4]) $('sides-' + t).onclick = () => { wake(); bots = t - 1; if (game === 'practice') game = 'gold'; restart(); };
   showSides();
-  const choose = on => { picking = on; $('pick').hidden = !on; document.body.classList.toggle('picking', on); if (on) { $('over').hidden = true; setWatch(false); toggleMenu(false); started = false; } if (online()) on ? Net.lobby() : Net.begin(); };
+  const choose = on => { picking = on; $('fov-box').hidden = true; $('pick').hidden = !on; document.body.classList.toggle('picking', on); if (on) { $('over').hidden = true; setWatch(false); toggleMenu(false); started = false; } if (online()) on ? Net.lobby() : Net.begin(); };
   $('change').onclick = () => choose(true); $('reset').onclick = () => Net.role === 'guest' ? openNet(true) : choose(true);
   for (const g of ['gold', 'hq', 'kills']) $('pick-' + g).onclick = () => { wake(); game = g; restart(); choose(false); if (fps) grab(); };
 
@@ -693,7 +718,7 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     if (!inside)    [mx, mz] = spin(mx, mz);
     if (inside) {} else if (isTouch()) {}                                          // thumbs: the rules handle aim assist
     else if (mouseSeen) a = cameras[view].aim(b);
-    const i = { mx, mz, ax: a[0], az: a[1], fire: firing || thumb || press.fire, use: press.use, build: press.build, order: press.order, look: inside ? eye.look() : null, assist: isTouch() && !inside, jump: press.jump, hit: !!keys.KeyF || held.mouse || held.thumb || press.hit }; press.use = press.build = press.jump = press.hit = press.fire = false; press.order = null; return i;
+    const i = { mx, mz, ax: a[0], az: a[1], fire: firing || thumb || press.fire, use: press.use, build: press.build, order: press.order, look: inside ? eye.look(b) : null, assist: isTouch() && !inside, jump: press.jump, hit: !!keys.KeyF || held.mouse || held.thumb || press.hit }; press.use = press.build = press.jump = press.hit = press.fire = false; press.order = null; return i;
   }
 
   /* ---------- words on screen ---------- */
@@ -797,6 +822,17 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
   const hqTags = {};
   const rounds = { blaster: 'shots', rocket: 'rockets', minigun: 'bullets', grenade: 'grenades', shotgun: 'shells', cannon: 'shells', mechgun: 'rounds', nuke: 'big ones', hook: 'hooks', flame: 'fuel', sniper: 'bullets', jeepgun: 'rounds', magnetgun: 'pulls' };
   const meTag = document.createElement('div'); meTag.className = 'tag mine'; $('tags').append(meTag);
+  const put = (id, text) => { const e = $(id); if (e.textContent !== text) e.textContent = text; };
+  let hpWas = 0;
+  function hud(u, b, dead) {
+    const on = view === 'cockpit' && !watching && !dead; $('hud').hidden = !on; $('aim').hidden = on && !!eye.chase && !(Sim.GUNS[b.gun] && b.ammo > 0); if (!on) return;
+    const hp = Math.max(1, Math.ceil(b.hp / b.max * 100)), g = Sim.GUNS[b.gun], busy = !!b.carry; $('hud-hp').classList.toggle('low', hp <= 30); if (hp < hpWas) { $('hud-hp').classList.remove('hit'); void $('hud-hp').offsetWidth; $('hud-hp').classList.add('hit'); } hpWas = hp;
+    put('hp-now', String(hp)); $('hp-bar').style.width = hp + '%'; put('hp-what', eye.chase ? thing[b.kind][0].toUpperCase() + thing[b.kind].slice(1) : stars(b).trim() || 'Health');
+    const name = busy ? b.carry === 'gold' ? 'Golden crate' : b.carry === 'boom' ? 'Red crate' : 'Crate' : !g ? 'No weapon' : { cannon: 'Cannon', mechgun: 'Mech guns', jeepgun: 'Jeep gun', magnetgun: 'Magnet' }[base(b.gun)] || (n => n[0].toUpperCase() + n.slice(1))(thing[base(b.gun)]);
+    put('ammo-what', (g && !busy && b.gun.endsWith('_x') ? 'Advanced ' + (name === 'Big One' ? name : name.toLowerCase()) : name)); put('ammo-now', g && !busy ? String(b.ammo) : '–'); put('ammo-max', g && !busy ? '/ ' + g.max : ''); $('hud-ammo').classList.toggle('low', !!g && !busy && b.ammo <= g.block * .3);
+    let shut = false; if (eye.chase && g) { const P = eye.mark(b), E = [b.x, G(b.x, b.z) + b.y + eye.eye(b), b.z], d = P.map((v, i) => v - E[i]), n = Math.hypot(...d) || 1; shut = Sim.scan(w, b.team, E, d.map(v => v / n), .5) < n - 1.6; }       // the camera can see over things the guns can't
+    $('aim').classList.toggle('shut', shut); $('aim').style.backgroundImage = eye.chase && !shut ? sightFor(my) : '';
+  }
   function words() {
     const u = Sim.me(w, ME), dead = Sim.isDead(w, u), pad = Sim.padNear(w, u, 4.6) || Sim.crewPad(w, u.team), n = Sim.count(pad), r = Sim.recipe(pad), t = dead ? null : Sim.useTarget(w, u), T = isTouch(), verb = { place: 'Stack', drop: 'Drop', grab: 'Grab', take: t?.pad?.team === u.team ? 'Take' : 'Swipe', steal: 'Steal', arm: u.gun === t?.gun?.gun ? 'Ammo' : u.gun ? 'Swap' : 'Pick up', enter: t?.unit?.team === u.team ? 'Get in' : 'Hijack', exit: 'Get out' }[t?.what] || 'Grab', E = T ? verb : 'E', body = Sim.body(w, ME), B = T ? 'Build' : 'Q', a = s => (/^Rocket/.test(s) ? 'rocket launcher' : s === 'Nades' ? 'grenade launcher' : s.toLowerCase());
     let h;
@@ -838,8 +874,9 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     const place = (el, v, h) => { spot.set(v.x, G(v.x, v.z) + v.y + h, v.z).project(cam); if (spot.z > 1) { el.style.transform = 'translate(-900px,0)'; return; } el.style.transform = `translate(${(spot.x + 1) / 2 * innerWidth}px,${(1 - spot.y) / 2 * innerHeight}px) translate(-50%,-100%)`; };
     const label = (el, text, v) => { if (!el.lastChild) el.innerHTML = '<span></span><i><b></b></i>'; if (el.firstChild.textContent !== text) el.firstChild.textContent = text; el.lastChild.hidden = !v; if (v) el.lastChild.firstChild.style.width = Math.max(0, v.hp / v.max * 100) + '%'; };
     const head = v => v.kind === 'mech' ? 5.2 : v.kind === 'tank' ? 3 : v.kind === 'magnet' ? 3.4 : v.kind === 'jeep' ? 2.9 : v.carry ? 4 : 2.7;
-    meTag.hidden = watching || dead || (body.load?.fuse !== undefined && !!body.carry);
-    if (!meTag.hidden) { label(meTag, (gun && !body.carry && !(body.gun === 'nuke' && !body.ammo) ? one(body.ammo, rounds[base(body.gun)]) : 'You') + stars(body), body); meTag.classList.toggle('low', !!gun && body.ammo <= gun.block * .3 && !body.carry); if (view === 'cockpit') meTag.style.transform = `translate(${innerWidth / 2 - 30}px,${innerHeight * (cam.aspect < 1 ? .37 : .5) + 17}px) translate(-100%,-100%)`; else place(meTag, body, head(body)); }
+    hud(u, body, dead);
+    meTag.hidden = view === 'cockpit' || watching || dead || (body.load?.fuse !== undefined && !!body.carry);
+    if (!meTag.hidden) { label(meTag, (gun && !body.carry && !(body.gun === 'nuke' && !body.ammo) ? one(body.ammo, rounds[base(body.gun)]) : 'You') + stars(body), body); meTag.classList.toggle('low', !!gun && body.ammo <= gun.block * .3 && !body.carry); place(meTag, body, head(body)); }
     for (const t of w.targets) if (t.hq) { let el = hqTags[t.team]; if (!el) { el = hqTags[t.team] = document.createElement('div'); el.className = 'tag hq t' + t.team; $('tags').append(el); } el.hidden = t.hp <= 0; label(el, TEAMS[t.team] + ' HQ', t); place(el, { x: t.x, z: t.z, y: 0 }, 8); }
     for (const k in hqTags) if (w.game !== 'hq' || !w.teams.includes(+k)) hqTags[k].hidden = true;
     const shown = w.units.filter(v => v !== body && (Sim.person(v) ? !v.riding : true) && (view !== 'cockpit' || (v.team === body.team ? true : Sim.sees(w, body, v))));       // from inside, no names through rock
@@ -860,7 +897,23 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
 
   /* ---------- loop: rules tick at a fixed 60 a second, drawing runs as fast as the screen ---------- */
   let last = 0, owed = 0;
-  function size() { const r = Math.min(devicePixelRatio || 1, matchMedia('(pointer:coarse)').matches ? 1.5 : 2); renderer.setPixelRatio(r); renderer.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.fov = view === 'cockpit' ? cam.aspect > 1 ? 64 : 80 : 38; if (view === 'cockpit' && cam.aspect < 1) cam.setViewOffset(innerWidth, innerHeight, 0, innerHeight * .13, innerWidth, innerHeight); else cam.clearViewOffset(); /* upright phone: sights higher up, clear of the buttons */ cam.updateProjectionMatrix(); }
+  /* First-person field of view, given the way players know it: how many degrees you see from left to right on a wide screen.
+     The camera wants top to bottom, and an upright phone starts from a taller picture, so both are worked out from the one number. */
+  const FOV = { min: 70, max: 120, start: 120, drawn: 95 }, half = d => Math.tan(d * Math.PI / 360); let fov = FOV.start; try { const v = +localStorage.getItem('yard-view'); if (v >= FOV.min && v <= FOV.max) fov = v; } catch (e) {}
+  const wider = () => half(fov) / half(FOV.drawn), tall = base => Math.atan(half(base) * wider()) * 360 / Math.PI;
+  function setFov(v, tellMe) {
+    fov = Math.max(FOV.min, Math.min(FOV.max, Math.round(v)));
+    if (view === 'cockpit' && !eye.chase) { cam.fov = tall(cam.aspect > 1 ? 64 : 80); cam.updateProjectionMatrix(); } mine.scale.set(wider(), wider(), 1);       // your own gun keeps its size on screen
+    $('fov-range').value = fov; $('fov-now').textContent = fov + '°'; if (tellMe) note = [w.t + 1.6, `Field of view ${fov}°`];
+  }
+  const keepFov = () => { try { localStorage.setItem('yard-view', fov); } catch (e) {} };       // only once somebody has chosen, so everyone else follows the default
+  const showFov = on => { $('fov-box').hidden = !on; $('fov').setAttribute('aria-expanded', on); if (on) document.exitPointerLock?.(); };
+  $('fov').onclick = () => { wake(); showFov($('fov-box').hidden); $('fov').blur(); }; $('fov-range').oninput = e => { setFov(+e.target.value); keepFov(); }; $('fov-reset').onclick = () => { setFov(FOV.start); keepFov(); }; $('fov-done').onclick = () => { showFov(false); if (fps) grab(); };
+  for (const k of ['keydown', 'keyup']) $('fov-range').addEventListener(k, e => e.stopPropagation());
+  $('view').addEventListener('pointerdown', () => showFov(false));
+  addEventListener('keydown', e => { if (view === 'cockpit' && !eye.chase && !picking && (e.code === 'BracketLeft' || e.code === 'BracketRight')) setFov(fov + (e.code === 'BracketLeft' ? -5 : 5), true), keepFov(); });
+  setFov(fov);
+  function size() { const r = Math.min(devicePixelRatio || 1, matchMedia('(pointer:coarse)').matches ? 1.5 : 2); renderer.setPixelRatio(r); renderer.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.fov = view !== 'cockpit' ? 38 : eye.chase ? cam.aspect > 1 ? 56 : 70 : tall(cam.aspect > 1 ? 64 : 80); if (view === 'cockpit' && cam.aspect < 1) cam.setViewOffset(innerWidth, innerHeight, 0, innerHeight * .13, innerWidth, innerHeight); else cam.clearViewOffset(); /* upright phone: sights higher up, clear of the buttons */ cam.updateProjectionMatrix(); }
   addEventListener('resize', size); size();
   const IDLE = { mx: 0, mz: 0, ax: 0, az: 0, auto: true };        // nobody at the controls: the crew brain plays them
   function advance(dt) {
@@ -873,7 +926,7 @@ put(0, x, z, dark); for (let k = 0; k < SPOKES; k++) { const a = turn + k / SPOK
     if (Net.role === 'guest') { freeze = 0; const g = Net.frame(dt, readInput, hear); if (g) w = g; } else advance(dt);
     owed = Math.min(owed, TICK * 2); hurtGlow = Math.max(0, hurtGlow - dt * 1.8); $('hurt').style.opacity = watching ? 0 : Math.max(hurtGlow * .8, Sim.me(w, ME).hp < 7 && !Sim.isDead(w, Sim.me(w, ME)) ? .45 : 0);
     faceHome(); const b = subject(); chooseView(b, dt); cameras[view].place(b, dt);
-    drawWorld(dt); drawMine(b, dt); if (view === 'cockpit') { const m = live.get(b.id); if (m) m.g.visible = false; } drawAim(b, dt); drawTicking(); drawHits(dt); drawBig(dt); drawReds(dt); drawDust(dt * (slow() < 1 ? .45 : 1)); words();
+    drawWorld(dt); drawFlags(dt); drawMine(b, dt); if (view === 'cockpit' && !eye.chase) { const m = live.get(b.id); if (m) m.g.visible = false; } drawAim(b, dt); drawTicking(); drawHits(dt); drawBig(dt); drawReds(dt); drawDust(dt * (slow() < 1 ? .45 : 1)); words();
     sun.position.set(focus.x * .4 - 14, 36, focus.z * .4 + 12); sun.target.position.set(focus.x * .4, 2, focus.z * .4);
     shakeAmt = Math.max(0, shakeAmt - dt * 1.6); const s = shakeAmt * shakeAmt * (view === 'cockpit' ? .5 : 2.2); cam.position.x += Math.sin(now * .09) * s; cam.position.y += Math.sin(now * .113) * s;
     renderer.render(scene, cam); requestAnimationFrame(frame);

@@ -496,14 +496,18 @@ const Sim = (() => {
      gun as drawn on screen (to the right of the eye and a little below) and flies dead straight through the air, up or
      down hill, until it meets something. No help with aiming. eye: height, then how far right, below and ahead the barrel is. */
   const SIGHT = { guy: [1.62, .34, .3, 1.25], mate: [1.62, .34, .3, 1.25], tank: [2.6, 0, .85, 3], jeep: [2.3, 0, .55, 2.1], magnet: [3, 0, .8, 2.8], mech: [3.7, 1.15, .8, 2.9] };
+  // How far along a line the first solid thing is: ground, rock, target, enemy or crate.
+  function scan(w, team, E, l, from) {
+    for (let t = from; t < 45; t += .18) {
+      const x = E[0] + l[0] * t, z = E[2] + l[2] * t, y = E[1] + l[1] * t - ground(w, x, z);
+      if (y <= 0 || mapOf(w).rocks.some(k => Math.hypot(k[0] - x, k[1] - z) < k[2] && y < topOf(w, k, x, z)) || w.targets.some(q => q.hp > 0 && q.team !== team && y < tallAs(q) && Math.hypot(q.x - x, q.z - z) < wide(q))
+        || w.units.some(v => v.team !== team && !v.riding && y > v.y - .1 && y < v.y + TALL[v.kind] && Math.hypot(v.x - x, v.z - z) < KINDS[v.kind].r + .1) || w.blocks.some(b => Math.abs(b.y - y) < .62 && Math.hypot(b.x - x, b.z - z) < .66)) return t;
+    }
+    return 45;
+  }
   function barrel(w, u, L, side) {
     const [eye, right, drop, ahead] = SIGHT[u.kind], n = Math.hypot(...L) || 1, l = L.map(v => v / n), flat = Math.hypot(l[0], l[2]) || 1e-6, sn = l[0] / flat, cs = l[2] / flat, E = [u.x, ground(w, u.x, u.z) + u.y + eye, u.z];
-    let far = 45;
-    for (let t = .5; t < 45; t += .18) {
-      const x = E[0] + l[0] * t, z = E[2] + l[2] * t, y = E[1] + l[1] * t - ground(w, x, z);
-      if (y <= 0 || mapOf(w).rocks.some(k => Math.hypot(k[0] - x, k[1] - z) < k[2] && y < topOf(w, k, x, z)) || w.targets.some(q => q.hp > 0 && q.team !== u.team && y < tallAs(q) && Math.hypot(q.x - x, q.z - z) < wide(q))
-        || w.units.some(v => v.team !== u.team && !v.riding && y > v.y - .1 && y < v.y + TALL[v.kind] && Math.hypot(v.x - x, v.z - z) < KINDS[v.kind].r + .1) || w.blocks.some(b => Math.abs(b.y - y) < .62 && Math.hypot(b.x - x, b.z - z) < .66)) { far = t; break; }
-    }
+    const far = scan(w, u.team, E, l, .5);
     const f = Math.min(ahead, Math.max(.5, far - .4)), q = right * side, up = [-l[1] * sn, flat, -l[1] * cs], M = [E[0] + l[0] * f - cs * q - up[0] * drop, E[1] + l[1] * f - up[1] * drop, E[2] + l[2] * f + sn * q - up[2] * drop];
     let d = far > ahead + 1.2 ? [0, 1, 2].map(i => E[i] + l[i] * far - M[i]) : l; const m = Math.hypot(...d); return { at: M, dir: d.map(v => v / m) };
   }
@@ -1369,6 +1373,6 @@ const Sim = (() => {
     if (what === 'crate') addBlock(w, u.x + Math.sin(u.yaw) * 2, u.z + Math.cos(u.yaw) * 2, 5, 'boom');
     if (what === 'wipe') for (const v of w.units.filter(v => v.team !== u.team)) wound(w, v, 999, { by: u.id, team: u.team, gun: 'cheat' });
   }
-  return { cheat, predict, KINDS, unitOf: unit, DECK, CLASSIC, checkDeck, dealDeck, priceOf, inDeck, SIGHT, barrel, others, out, HOME, sees: (w, a, b) => !blocked(w, a, b), MEDS, HQ, hqOf, GOLD, rackOf, goldNow, BOMB, MELEE, GUNS, CATCH, create, join, step, me, body, useTarget, padNear, crewPad, crewOf, played, need, mapOf, ground, topOf, foes, person, isDead, crowd, byId, recipe, shapeOf, isHot, ticking, HOT, possible, count, colAt, LADDER, KINDS, MAPS, FULL };
+  return { cheat, predict, KINDS, unitOf: unit, DECK, CLASSIC, checkDeck, dealDeck, priceOf, inDeck, SIGHT, barrel, scan, TALL, others, out, HOME, sees: (w, a, b) => !blocked(w, a, b), MEDS, HQ, hqOf, GOLD, rackOf, goldNow, BOMB, MELEE, GUNS, CATCH, create, join, step, me, body, useTarget, padNear, crewPad, crewOf, played, need, mapOf, ground, topOf, foes, person, isDead, crowd, byId, recipe, shapeOf, isHot, ticking, HOT, possible, count, colAt, LADDER, KINDS, MAPS, FULL };
 })();
 if (typeof module !== 'undefined') module.exports = Sim;
